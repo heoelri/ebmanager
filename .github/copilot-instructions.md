@@ -146,6 +146,7 @@
 ## Tests, CI und Deployment
 
 - Verwende die vorhandenen PHP-, MySQL- und Shell-Checks ohne zusätzliches Testframework.
+- Beschreibe fachlich zusammengehörige Testfälle unmittelbar vor dem jeweiligen Prüfblock mit vier deutschen Kommentarzeilen: `Szenario:` (kurzer Titel), `Gegeben:` (Ausgangslage), `Wenn:` (Aktion), `Dann:` (erwartetes Ergebnis). Datenvarianten desselben Verhaltens dürfen einen Prüfblock teilen; reine Hilfsfunktionen und Fixtures benötigen kein Szenario.
 - Ergänze für nicht triviale Änderungen einen fokussierten Check in `test/smoke.sh`, insbesondere für Mandantentrennung, Rollen, Zustandsübergänge, Import-Idempotenz und externe Nur-Lese-Grenzen.
 - Jeder neu hinzugefügte oder veränderte Testfall in `test/smoke.sh` erhält unmittelbar davor einen aussagekräftigen Kommentar, der das erwartete Verhalten beschreibt.
 - `test/migrations.sh` prüft, dass spätere Migrationen in Dev-Volumes genau einmal ausgeführt werden.

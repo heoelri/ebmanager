@@ -2,7 +2,10 @@
 set -euo pipefail
 trap 'echo "Smoke-Test fehlgeschlagen in Zeile $LINENO" >&2' ERR
 
-# PHP-Assertions müssen tatsächlich Ausnahmen auslösen, damit fehlgeschlagene Prüfungen den Lauf abbrechen.
+# Szenario: Wirksame PHP-Assertions
+# Gegeben: Die Smoke-Suite stützt sich auf PHP-Assertions.
+# Wenn: PHP führt absichtlich eine falsche Assertion aus.
+# Dann: PHP wirft einen AssertionError; inaktive Assertions brechen die Suite ab.
 php -r 'try { assert(false); } catch (AssertionError) { exit(0); } throw new RuntimeException("PHP-Assertions müssen aktiv sein und Ausnahmen auslösen");'
 
 export DB_DSN="${DB_DSN:-mysql:host=${TEST_DB_HOST:-127.0.0.1};port=3306;dbname=einsatzberichte;charset=utf8mb4}"
@@ -112,7 +115,10 @@ elif mysql --help 2>&1 | grep -- '--skip-ssl' >/dev/null; then
   mysql_tls_args=(--skip-ssl)
 fi
 
-# Revisionshelfer brechen bei fehlenden oder doppelten Treffern ab; genau ein Treffer liefert die erwarteten Vorbedingungen.
+# Szenario: Eindeutige Vorbedingungen der Revisionshelfer
+# Gegeben: Die Test-API liefert keinen, genau einen oder mehrere passende Datensätze.
+# Wenn: Die Helfer erzeugen die Nutzlast für Bearbeitung und Konsolidierung.
+# Dann: Revisionshelfer brechen bei fehlenden oder doppelten Treffern ab; genau ein Treffer liefert die erwarteten Vorbedingungen.
 (
   session_token='test-helper'
   curl() { printf '%s' "$fixture"; }
@@ -131,18 +137,27 @@ fi
   test "$(consolidation_data 'Test' 7)" = '{"text":"Test","revision":3,"reportVersions":[{"id":7,"revision":3}]}'
 )
 
-# Fehlende Datenbankkonfiguration wird bei Root-, Unterverzeichnis- und authentifizierten Anfragen gemeldet.
+# Szenario: Fehlende Datenbankkonfiguration
+# Gegeben: Die Anwendung ist ohne Datenbankzugang konfiguriert.
+# Wenn: Bootstrap wird am Root und im Unterverzeichnis sowie ein authentifizierter Endpunkt aufgerufen.
+# Dann: Fehlende Datenbankkonfiguration wird bei Root-, Unterverzeichnis- und authentifizierten Anfragen gemeldet.
 DB_DSN='' REQUEST_METHOD=GET REQUEST_URI=/api/bootstrap php api.php | grep --quiet '"error":"Datenbankzugang ist nicht konfiguriert'
 DB_DSN='' php -r '$_SERVER["REQUEST_METHOD"]="GET"; $_SERVER["REQUEST_URI"]="/ebmanager/api/bootstrap"; $_SERVER["SCRIPT_NAME"]="/ebmanager/api.php"; require "api.php";' | grep --quiet '"error":"Datenbankzugang ist nicht konfiguriert'
 DB_DSN='' php -r '$_COOKIE["session"]=str_repeat("a",64); $_SERVER["REQUEST_METHOD"]="GET"; $_SERVER["REQUEST_URI"]="/api/me"; require "api.php";' | grep --quiet '"error":"Datenbankzugang ist nicht konfiguriert'
 
-# Die testweise überschreibbare DIVERA-Basisadresse enthält ausschließlich Schema, Host und optionalen Port.
+# Szenario: Format der DIVERA-Basisadresse
+# Gegeben: Die Testkonfiguration kann die DIVERA-Basisadresse überschreiben.
+# Wenn: Gültige Basisadressen und Adressen mit zusätzlichen URL-Bestandteilen werden eingelesen.
+# Dann: Die testweise überschreibbare DIVERA-Basisadresse enthält ausschließlich Schema, Host und optionalen Port.
 DIVERA_API_BASE_URL='http://divera:8090/' php -r 'require "support.php"; if (diveraBaseUrl()!=="http://divera:8090") exit(1);'
 for invalid_divera_url in 'https://host?x=1' 'https://user@host' 'https://host/path' 'https://host#fragment'; do
   DIVERA_API_BASE_URL="$invalid_divera_url" php -r 'require "support.php"; try { diveraBaseUrl(); exit(1); } catch (ApiError $error) { if ($error->status!==503) exit(1); }'
 done
 
-# Primitive Validatoren sortieren IDs verlustfrei, raten keine IDs/Koordinaten und erhalten Passwort-Leerzeichen sowie optionale Textskalare.
+# Szenario: Primitive API-Validatoren
+# Gegeben: Gültige und ungültige IDs, Koordinaten, Passwörter und Textskalare liegen vor.
+# Wenn: Die Validatoren verarbeiten die Werte.
+# Dann: Primitive Validatoren sortieren IDs verlustfrei, raten keine IDs/Koordinaten und erhalten Passwort-Leerzeichen sowie optionale Textskalare.
 php -r '
   require "support.php";
   $maximum=min(PHP_INT_MAX,MAX_API_INTEGER);
@@ -172,7 +187,10 @@ php -r '
   }
 '
 
-# Der Renderer erhält darstellbare Zeichen, begrenzt jede Courier-Zeile geometrisch und lehnt verlustbehaftete Zeichen ausdrücklich ab.
+# Szenario: Zeichensatz und Umbruch in PDFs
+# Gegeben: Text enthält darstellbare und nicht darstellbare Zeichen sowie lange Zeilen.
+# Wenn: Der PDF-Renderer kodiert und bricht den Text um.
+# Dann: Der Renderer erhält darstellbare Zeichen, begrenzt jede Courier-Zeile geometrisch und lehnt verlustbehaftete Zeichen ausdrücklich ab.
 php -r '
   require "support.php";
   $lines=array_fill(0,120,["text"=>"Übung","bold"=>false]);
@@ -207,7 +225,10 @@ php -r '
   }
 '
 
-# Das Frontend enthält die erwarteten barrierefreien Elemente einschließlich des aufklappbaren Zugangs zu älteren DIVERA-Einsätzen, ohne Fachoptionen zu duplizieren.
+# Szenario: Barrierefreie Frontend-Struktur
+# Gegeben: HTML, JavaScript und Stylesheet der Anwendung sind vorhanden.
+# Wenn: Die Smoke-Suite prüft Bedienelemente, DIVERA-Importbereich und fachliche Optionen im Quelltext.
+# Dann: Das Frontend enthält die erwarteten barrierefreien Elemente einschließlich des aufklappbaren Zugangs zu älteren DIVERA-Einsätzen, ohne Fachoptionen zu duplizieren.
 php -r '
   $html=file_get_contents("public/index.html");
   $javascript=file_get_contents("public/app.js");
@@ -228,7 +249,10 @@ php -r '
   if (preg_match("/<select[^>]+multiple/i",$frontend)) { fwrite(STDERR,"Mehrfach-Select im Frontend gefunden\n"); exit(1); }
 '
 
-# Fachoptionen sind vorhanden und ihre Klassifikationsschlüssel stimmen mit den Gruppenbezeichnungen überein.
+# Szenario: Zentrale Fachoptionen
+# Gegeben: `constants.php` definiert Einsatzarten und Klassifikationen.
+# Wenn: Die Prüfung liest Optionen, Gruppen und Gruppenbezeichnungen.
+# Dann: Fachoptionen sind vorhanden und ihre Klassifikationsschlüssel stimmen mit den Gruppenbezeichnungen überein.
 php -r 'require "constants.php"; assert(RANKS["BM"]==="Brandmeister"); assert(RANKS["GBI"]==="Gemeindebrandinspektor"); assert(RANKS["SBI"]==="Stadtbrandinspektor"); assert(array_key_last(RANKS)==="SBI"); assert(INCIDENT_TYPES!==[]); assert(array_keys(CLASSIFICATIONS)===array_keys(CLASSIFICATION_LABELS));'
 
 # Ohne externen Testserver werden lokale HTTP- und SMTP-Testserver gestartet.
@@ -263,14 +287,20 @@ if [[ -z "${TEST_BASE_URL:-}" ]]; then
 fi
 sleep 0.25
 
-# Das HTTPS-Deployment leitet HTTP um und sendet HSTS.
+# Szenario: HTTPS, Umleitung und HSTS
+# Gegeben: Die Anwendung läuft hinter Apache über HTTPS.
+# Wenn: HTTP und HTTPS werden nacheinander aufgerufen.
+# Dann: Das HTTPS-Deployment leitet HTTP um und sendet HSTS.
 if [[ "$base_url" == https://* ]]; then
   http_url="http://${base_url#https://}"
   test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$http_url/")" = 301
   curl --insecure --silent --head "$base_url/" | grep --ignore-case --quiet '^Strict-Transport-Security: max-age=31536000'
 fi
 
-# Der Bootstrap-Endpunkt muss innerhalb eines begrenzten Zeitfensters erreichbar werden.
+# Szenario: Erreichbarer Bootstrap
+# Gegeben: Ein Testserver wurde mit Datenbank gestartet.
+# Wenn: Die Smoke-Suite fragt Bootstrap mit begrenzten Wiederholungen ab.
+# Dann: Der Endpunkt meldet innerhalb dieses Zeitfensters Bereitschaft.
 bootstrap_ready=false
 for _ in {1..60}; do
   if curl --insecure --silent --fail "$base_url/api/bootstrap" >/dev/null; then
@@ -285,30 +315,45 @@ if [[ "$bootstrap_ready" != true ]]; then
   exit 1
 fi
 
-# Setup-Anfragen ohne JSON-Content-Type werden abgelehnt.
+# Szenario: JSON-Content-Type bei der Ersteinrichtung
+# Gegeben: Die Anwendung ist noch nicht eingerichtet.
+# Wenn: Die Einrichtung wird ohne JSON-Content-Type gesendet.
+# Dann: Setup-Anfragen ohne JSON-Content-Type werden abgelehnt.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --data '{"organization":"Testwehr"}' \
   "$base_url/api/setup")" = 415
 
-# Ein ungültiges Setup-Token wird abgelehnt.
+# Szenario: Ungültiges Einrichtungstoken
+# Gegeben: Eine Ersteinrichtung mit gültigem Token ist noch möglich.
+# Wenn: Eine Anfrage sendet ein falsches Token.
+# Dann: Ein ungültiges Setup-Token wird abgelehnt.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --header 'Content-Type: application/json' \
   --data '{"organization":"Testwehr","unit":"Löschzug","name":"Admin","email":"admin@example.test","password":"geheimes-passwort","setupToken":"falsch"}' \
   "$base_url/api/setup")" = 403
 
-# Das Setup validiert die E-Mail-Adresse.
+# Szenario: E-Mail-Validierung bei Einrichtung
+# Gegeben: Die Anwendung erwartet die E-Mail-Adresse der ersten Wehrleitung.
+# Wenn: Die Anfrage verwendet ein gültiges Token, aber eine ungültige E-Mail-Adresse.
+# Dann: Das Setup validiert die E-Mail-Adresse.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --header 'Content-Type: application/json' \
   --data "{\"organization\":\"Testwehr\",\"unit\":\"Löschzug\",\"name\":\"Admin\",\"email\":\"ungültig\",\"password\":\"geheimes-passwort\",\"setupToken\":\"$SETUP_TOKEN\"}" \
   "$base_url/api/setup")" = 400
 
-# Ein gültiges Setup legt Organisation, Einheit und erste Wehrleitung an.
+# Szenario: Ersteinrichtung einer Wehr
+# Gegeben: Es gibt noch keine erste Organisation.
+# Wenn: Eine vollständige Einrichtungsanfrage enthält das gültige Token.
+# Dann: Ein gültiges Setup legt Organisation, Einheit und erste Wehrleitung an.
 curl --insecure --silent --fail \
   --header 'Content-Type: application/json' \
   --data "{\"organization\":\"Testwehr\",\"unit\":\"Löschzug\",\"name\":\"Admin\",\"email\":\"admin@example.test\",\"password\":\"geheimes-passwort\",\"setupToken\":\"$SETUP_TOKEN\"}" \
   "$base_url/api/setup" | grep --quiet '"ok":true'
 
-# Der Login erzeugt eine nutzbare Sitzung und speichert ausschließlich deren SHA-256-Hash.
+# Szenario: Sitzung nach erfolgreicher Anmeldung
+# Gegeben: Ein eingerichtetes Konto ist vorhanden.
+# Wenn: Die Wehrleitung meldet sich an und nutzt das Sitzungscookie.
+# Dann: Der Login erzeugt eine nutzbare Sitzung und speichert ausschließlich deren SHA-256-Hash.
 curl --insecure --silent --fail --cookie-jar cookies.txt \
   --header 'Content-Type: application/json' \
   --header "Origin: $base_url" \
@@ -322,7 +367,10 @@ test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-characte
 curl --insecure --silent --fail --cookie "$session_cookie=$session_token" \
   "$base_url/api/me" | grep --quiet '"role":"wehrleitung"'
 
-# Der Options-Endpunkt liefert die zentral konfigurierten Einsatzarten, Klassifikationen und Besatzungskategorie.
+# Szenario: Fachoptionen aus der API
+# Gegeben: Die fachlichen Listen sind zentral definiert.
+# Wenn: Die Anwendung fragt den Options-Endpunkt ab.
+# Dann: Der Options-Endpunkt liefert die zentral konfigurierten Einsatzarten, Klassifikationen und Besatzungskategorie.
 options_json=$(curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base_url/api/options")
 printf '%s' "$options_json" | php -r '
   require "constants.php";
@@ -334,12 +382,18 @@ printf '%s' "$options_json" | php -r '
   assert($options["crewOnScene"]===CREW_ON_SCENE);
 '
 
-# Apache verhindert den direkten HTTP-Zugriff auf die zentrale Konstantendatei.
+# Szenario: Keine direkte Auslieferung von Konstanten
+# Gegeben: Die Anwendung wird über den Apache-Testserver ausgeliefert.
+# Wenn: Ein Browser fordert `constants.php` direkt an.
+# Dann: Apache verhindert den direkten HTTP-Zugriff auf die zentrale Konstantendatei.
 if [[ "$base_url" == https://* ]]; then
   test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' "$base_url/constants.php")" = 403
 fi
 
-# Die Benutzerverwaltung zeigt auch nach wiederholten Anmeldungen nur die letzte Anmeldung.
+# Szenario: Letzte gespeicherte Anmeldung
+# Gegeben: Ein Benutzer meldet sich mehrmals an.
+# Wenn: Die Wehrleitung ruft die Benutzerverwaltung ab.
+# Dann: Die Benutzerverwaltung zeigt auch nach wiederholten Anmeldungen nur die letzte Anmeldung.
 weak_password_hash=$(php -r 'echo password_hash("geheimes-passwort", PASSWORD_BCRYPT, ["cost"=>4]);')
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="UPDATE users SET password_hash='$weak_password_hash' WHERE email='admin@example.test'"
@@ -359,10 +413,16 @@ users_json=$(curl --insecure --silent --fail --cookie "$session_cookie=$session_
 printf '%s' "$users_json" | php -r '$users=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); exit(count($users[0]["loginHistory"])===1 ? 0 : 1);'
 rm -f second-login-cookies.txt
 
-# Anmeldebereinigung hält UTC-Grenzen, 500er-Batches, Stundendrossel und Worker-Sperre ein; Fehler rollen beide Löschungen zurück.
+# Szenario: Datenbankregeln der Anmeldebereinigung
+# Gegeben: Die isolierte Datenbank erlaubt kontrollierte Zeitpunkte, parallele Worker und einen erzwungenen Löschfehler.
+# Wenn: Der PHP-Bereinigungstest führt diese Fälle aus.
+# Dann: Anmeldebereinigung hält UTC-Grenzen, 500er-Batches, Stundendrossel und Worker-Sperre ein; Fehler rollen beide Löschungen zurück.
 php test/auth-retention.php
 
-# Jede neue PDO-Verbindung schreibt Default- und Aktualisierungszeitpunkte unabhängig von der MySQL-Hostzeitzone als UTC.
+# Szenario: UTC bei nicht in UTC laufendem MySQL-Host
+# Gegeben: Die globale MySQL-Zeitzone weicht vorübergehend von UTC ab.
+# Wenn: Eine neue PHP-Verbindung legt Wiederherstellungslinks und Berichte an und aktualisiert sie.
+# Dann: Jede neue PDO-Verbindung schreibt Default- und Aktualisierungszeitpunkte unabhängig von der MySQL-Hostzeitzone als UTC.
 original_global_timezone=$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" --user="$DB_USER" --batch --skip-column-names --execute="SELECT @@global.time_zone")
 for host_timezone in '+02:00' '-05:00'; do
   MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" --user="$DB_USER" --execute="SET GLOBAL time_zone='$host_timezone'"
@@ -374,7 +434,10 @@ done
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" --user="$DB_USER" --execute="SET GLOBAL time_zone='$original_global_timezone'"
 original_global_timezone=''
 
-# Ein alter letzter Login wird auch vor seiner physischen Bereinigung nicht mehr ausgegeben.
+# Szenario: Zu alter Login in der Verwaltung
+# Gegeben: Ein Konto hat einen alten, noch nicht physisch gelöschten Login.
+# Wenn: Die Wehrleitung liest die Benutzerliste.
+# Dann: Ein alter letzter Login wird auch vor seiner physischen Bereinigung nicht mehr ausgegeben.
 cleanup_user_id=$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" --user="$DB_USER" --batch --skip-column-names einsatzberichte \
   --execute="INSERT INTO users(organization_id,name,email,password_hash,role) VALUES(1,'Retentionstest','retention@example.test','unbenutzbar','wehrleitung');
     SET @user_id=LAST_INSERT_ID();
@@ -389,7 +452,10 @@ curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base
 test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" --user="$DB_USER" --batch --skip-column-names einsatzberichte \
   --execute="SELECT COUNT(*) FROM login_history WHERE user_id=$cleanup_user_id")" = 1
 
-# Öffentlicher Bootstrap und normale API-Nutzung bereinigen ohne neuen Login; gültige Sitzungen bleiben benutzbar.
+# Szenario: Bereinigung bei gewöhnlichen API-Aufrufen
+# Gegeben: Eine fällige Bereinigung und abgelaufene sowie gültige Datensätze.
+# Wenn: Bootstrap und ein normaler API-Aufruf laufen ohne erneuten Login.
+# Dann: Öffentlicher Bootstrap und normale API-Nutzung bereinigen ohne neuen Login; gültige Sitzungen bleiben benutzbar.
 for cleanup_path in bootstrap me; do
   MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" --user="$DB_USER" einsatzberichte \
     --execute="INSERT INTO sessions(token,user_id,expires_at) VALUES(SHA2('retention-expired',256),$cleanup_user_id,UTC_TIMESTAMP()-INTERVAL 1 DAY);
@@ -404,7 +470,10 @@ curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="DELETE FROM users WHERE id=$cleanup_user_id"
 
-# Fehlende Tabelle oder Steuerzeile der Migration 008 werden am Bootstrap als HTTP 503 sichtbar.
+# Szenario: Fehlender Bereinigungszustand in Bootstrap
+# Gegeben: Migration 008 fehlt teilweise oder vollständig.
+# Wenn: Bootstrap prüft die Betriebsbereitschaft.
+# Dann: Fehlende Tabelle oder Steuerzeile der Migration 008 werden am Bootstrap als HTTP 503 sichtbar.
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="RENAME TABLE auth_cleanup_state TO auth_cleanup_state_missing"
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' "$base_url/api/bootstrap")" = 503
@@ -414,7 +483,10 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' "
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="INSERT INTO auth_cleanup_state(id,last_run_at) VALUES(1,UTC_TIMESTAMP())"
 
-# Text-, Wurzel-, ID- und Listenfehler liefern HTTP 400; abgewiesene Anfragen ändern weder Benutzer noch Einheiten oder Einsätze.
+# Szenario: Ungültige JSON-Eingaben ohne Seiteneffekte
+# Gegeben: Benutzer, Einheiten und Einsätze sind vorhanden.
+# Wenn: API-Aufrufe senden ungültige Texte, Wurzelwerte, IDs oder Listen.
+# Dann: Text-, Wurzel-, ID- und Listenfehler liefern HTTP 400; abgewiesene Anfragen ändern weder Benutzer noch Einheiten oder Einsätze.
 API_BASE_URL="$base_url" COOKIE="$session_cookie=$session_token" php -r '
   $call=function(string $path, string $method="GET", ?string $payload=null): array {
     $args=["curl","--insecure","--silent","--show-error","--cookie",getenv("COOKIE"),"--write-out","\n%{http_code}",
@@ -454,13 +526,19 @@ API_BASE_URL="$base_url" COOKIE="$session_cookie=$session_token" php -r '
   if([$call("/api/users"),$call("/api/units"),$call("/api/incidents")]!==$before) throw new RuntimeException("Teilmutation bei ungültiger Anfrage");
   $users=json_decode($before[0][1]);
   if($users[0]->unit_ids!==[] || !is_array($users[0]->loginHistory)) throw new RuntimeException("Benutzerlisten sind keine nativen Listen");
-  // Eine explizit leere optionale Zuordnung der Wehrführung bleibt zulässig und ändert keine Kontodaten.
+  // Szenario: Optionale Einheitszuordnung der Wehrführung
+  // Gegeben: Eine Wehrführung hat keine Einheitszuordnung.
+  // Wenn: Der Schreibzugriff sendet explizit null als Einheitszuordnung.
+  // Dann: Die Anfrage ist zulässig und ändert keine Kontodaten.
   $unchanged=["name"=>$users[0]->name,"email"=>$users[0]->email,"role"=>$users[0]->role,"unitIds"=>null];
   if($call("/api/users/".$users[0]->id,"PUT",json_encode($unchanged,JSON_THROW_ON_ERROR))[0]!==200
     || $call("/api/users")!==$before[0]) throw new RuntimeException("Optionale leere Benutzerzuordnung abgewiesen oder verändert");
 '
 
-# Bekannte Eindeutigkeitsverletzungen erhalten fachliche 409-Meldungen; ein unbekannter echter Unique-Key bleibt ein neutraler HTTP 500.
+# Szenario: Fehler bei Eindeutigkeitsverletzungen
+# Gegeben: Die Datenbank enthält bekannte fachliche und eine zusätzliche technische Eindeutigkeitsregel.
+# Wenn: Schreibzugriffe lösen die unterschiedlichen Konflikte aus.
+# Dann: Bekannte Eindeutigkeitsverletzungen erhalten fachliche 409-Meldungen; ein unbekannter echter Unique-Key bleibt ein neutraler HTTP 500.
 test "$(curl --insecure --silent --write-out '|%{http_code}' --cookie "$session_cookie=$session_token" \
   --header 'Content-Type: application/json' --data '{"name":"Löschzug"}' "$base_url/api/units")" = '{"error":"Eine Einheit mit diesem Namen existiert bereits in dieser Organisation"}|409'
 test "$(curl --insecure --silent --write-out '|%{http_code}' --cookie "$session_cookie=$session_token" \
@@ -474,7 +552,10 @@ MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" --user="
   --execute="ALTER TABLE units RENAME INDEX api92_unexpected_unique TO units_org_name"
 test "$unexpected_duplicate" = '{"error":"Interner Fehler"}|500'
 
-# BIGINT-IDs bis zur gemeinsamen Browsergrenze bleiben exakt; größere native Antwort-Integer liefern 500 statt gerundeter IDs.
+# Szenario: Große IDs an der Browsergrenze
+# Gegeben: Datensätze haben IDs auf beiden Seiten der gemeinsam unterstützten Ganzzahlgrenze.
+# Wenn: Die HTTP-API liefert oder verarbeitet diese IDs.
+# Dann: BIGINT-IDs bis zur gemeinsamen Browsergrenze bleiben exakt; größere native Antwort-Integer liefern 500 statt gerundeter IDs.
 API_BASE_URL="$base_url" COOKIE="$session_cookie=$session_token" php -r '
   require "support.php";
   $call=function(string $path): array {
@@ -503,7 +584,10 @@ API_BASE_URL="$base_url" COOKIE="$session_cookie=$session_token" php -r '
   if($call("/api/units")!==$before) throw new RuntimeException("ID-Grenztest hat fachliche Daten verändert");
 '
 
-# Die Systemübersicht enthält Status- und Build-Daten, aber keine Zugangsdaten oder Tokens.
+# Szenario: Kuratiertes Systembild
+# Gegeben: Die angemeldete Wehrleitung darf die Systemübersicht sehen.
+# Wenn: Sie ruft den System-Endpunkt ab.
+# Dann: Die Systemübersicht enthält Status- und Build-Daten, aber keine Zugangsdaten oder Tokens.
 system_json=$(curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base_url/api/system")
 printf '%s' "$system_json" | EXPECTED_BUILD_ID="${EXPECTED_BUILD_ID:-Entwicklung}" php -r '
   $data=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
@@ -517,7 +601,10 @@ printf '%s' "$system_json" | EXPECTED_BUILD_ID="${EXPECTED_BUILD_ID:-Entwicklung
   $check($data);
 '
 
-# Ein fehlender Schemateil wird als unvollständige Datenbank erkannt.
+# Szenario: Fehlende Schemakomponente
+# Gegeben: Ein Teil des Schemas wurde vorübergehend entfernt.
+# Wenn: Bootstrap prüft die Datenbank.
+# Dann: Ein fehlender Schemateil wird als unvollständige Datenbank erkannt.
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="RENAME TABLE divera_imports TO divera_imports_missing"
 curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base_url/api/system" |
@@ -525,14 +612,20 @@ curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="RENAME TABLE divera_imports_missing TO divera_imports"
 
-# Eine fehlende Spalte aus Migration 002 liefert am Bootstrap-Endpunkt HTTP 503.
+# Szenario: Fehlende Spalte aus Migration 002
+# Gegeben: `member_units` fehlt die von Migration 002 eingeführte Spalte.
+# Wenn: Bootstrap prüft das Schema.
+# Dann: Eine fehlende Spalte aus Migration 002 liefert am Bootstrap-Endpunkt HTTP 503.
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="ALTER TABLE member_units DROP COLUMN active"
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' "$base_url/api/bootstrap")" = 503
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="ALTER TABLE member_units ADD COLUMN active BOOLEAN NOT NULL DEFAULT TRUE AFTER unit_id"
 
-# Fehlende Einsatz- oder Berichtsrevisionen werden schon beim Bootstrap als unvollständige Migration gemeldet.
+# Szenario: Fehlende Revisionsspalten
+# Gegeben: Einsatz- oder Berichtsrevision ist im Schema nicht vorhanden.
+# Wenn: Bootstrap prüft den Migrationszustand.
+# Dann: Fehlende Einsatz- oder Berichtsrevisionen werden schon beim Bootstrap als unvollständige Migration gemeldet.
 for revision_table in incidents reports; do
   MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" --user="$DB_USER" einsatzberichte \
     --execute="ALTER TABLE $revision_table DROP COLUMN revision"
@@ -541,7 +634,10 @@ for revision_table in incidents reports; do
     --execute="ALTER TABLE $revision_table ADD COLUMN revision INT UNSIGNED NOT NULL DEFAULT 1"
 done
 
-# Migration 005 ist erst mit allen drei vorhandenen NOT-NULL-Spalten vollständig; Teil-DDL liefert HTTP 503.
+# Szenario: Unvollständige Migration historischer Snapshots
+# Gegeben: Nicht alle drei Snapshot-Spalten sind als NOT NULL angelegt.
+# Wenn: Bootstrap prüft die Teilzustände.
+# Dann: Migration 005 ist erst mit allen drei vorhandenen NOT-NULL-Spalten vollständig; Teil-DDL liefert HTTP 503.
 for snapshot_column in 'reports author_name VARCHAR(200)' 'report_crew member_name VARCHAR(200)' 'incidents report_data_frozen TINYINT(1)'; do
   read -r snapshot_table snapshot_name snapshot_type <<< "$snapshot_column"
   MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" --user="$DB_USER" einsatzberichte \
@@ -555,17 +651,26 @@ for snapshot_column in 'reports author_name VARCHAR(200)' 'report_crew member_na
   MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" --user="$DB_USER" einsatzberichte \
     --execute="ALTER TABLE $snapshot_table MODIFY COLUMN $snapshot_name $snapshot_type NOT NULL $snapshot_default"
 done
-# Das vollständig wiederhergestellte Schema aus Migration 005 ist betriebsbereit.
+# Szenario: Vollständig wiederhergestellte Snapshot-Migration
+# Gegeben: Alle benötigten Spalten aus Migration 005 sind wieder vollständig vorhanden.
+# Wenn: Bootstrap prüft das Schema erneut.
+# Dann: Das vollständig wiederhergestellte Schema aus Migration 005 ist betriebsbereit.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' "$base_url/api/bootstrap")" = 200
 
-# Eine fehlende Berichtseinschränkung aus Migration 009 wird beim Bootstrap erkannt.
+# Szenario: Fehlende Berichtseinschränkung
+# Gegeben: Die Spalte aus Migration 009 ist nicht vorhanden.
+# Wenn: Bootstrap prüft die Betriebsbereitschaft.
+# Dann: Eine fehlende Berichtseinschränkung aus Migration 009 wird beim Bootstrap erkannt.
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="ALTER TABLE reports DROP COLUMN is_restricted"
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' "$base_url/api/bootstrap")" = 503
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="ALTER TABLE reports ADD COLUMN is_restricted BOOLEAN NOT NULL DEFAULT 0 AFTER status"
 
-# Führungskräfte ohne Wehrleitungsrolle dürfen weder Systemübersicht noch Nutzerverwaltung aufrufen.
+# Szenario: Verwaltungsfunktionen ohne Wehrleitungsrolle
+# Gegeben: Eine Führungskraft ist angemeldet.
+# Wenn: Sie ruft Systemübersicht und Benutzerverwaltung auf.
+# Dann: Führungskräfte ohne Wehrleitungsrolle dürfen weder Systemübersicht noch Nutzerverwaltung aufrufen.
 regular_token='dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd'
 regular_hash=$(php -r "echo hash('sha256', '$regular_token');")
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
@@ -577,7 +682,10 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="DELETE FROM users WHERE email='testkraft@example.test'"
 
-# Die letzte Wehrleitung eines Mandanten kann nicht herabgestuft werden.
+# Szenario: Letzte Wehrleitung bleibt erhalten
+# Gegeben: Ein Mandant hat genau eine Wehrleitung.
+# Wenn: Eine Rollenänderung würde sie herabstufen.
+# Dann: Die letzte Wehrleitung eines Mandanten kann nicht herabgestuft werden.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$session_token" \
   --header 'Content-Type: application/json' \
@@ -585,7 +693,10 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --data '{"name":"Admin","email":"admin@example.test","role":"fuehrungskraft","unitIds":[1]}' \
   "$base_url/api/users/1")" = 409
 
-# Zustandsändernde Anfragen mit fremdem Origin werden abgewehrt.
+# Szenario: Fremde Origin bei schreibender Anfrage
+# Gegeben: Die Anwendung hat eine konfigurierte eigene Origin.
+# Wenn: Eine schreibende Anfrage sendet eine andere Origin.
+# Dann: Zustandsändernde Anfragen mit fremdem Origin werden abgewehrt.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$session_token" \
   --header 'Content-Type: application/json' \
@@ -593,7 +704,10 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --request POST \
   "$base_url/api/logout")" = 403
 
-# Erfolgreiches Abmelden löscht Cookie und genau diese Sitzung; ein wiederverwendetes Token scheitert, eine andere Sitzung bleibt gültig.
+# Szenario: Abmeldung einer einzelnen Sitzung
+# Gegeben: Zwei Sitzungen sind gleichzeitig gültig.
+# Wenn: Eine Sitzung meldet sich ab und ihr altes Token wird erneut verwendet.
+# Dann: Erfolgreiches Abmelden löscht Cookie und genau diese Sitzung; ein wiederverwendetes Token scheitert, eine andere Sitzung bleibt gültig.
 curl --insecure --silent --fail --cookie-jar logout-cookies.txt \
   --header 'Content-Type: application/json' \
   --data '{"email":"admin@example.test","password":"geheimes-passwort"}' \
@@ -618,7 +732,10 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
 curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base_url/api/me" | grep --quiet '"role":"wehrleitung"'
 rm -f logout-cookies.txt logout-headers.txt
 
-# Einheitsnamen sind innerhalb einer Wehr ohne Beachtung der Groß-/Kleinschreibung eindeutig.
+# Szenario: Eindeutige Einheitsnamen
+# Gegeben: Der Name einer Einheit ist in einer Wehr bereits vergeben.
+# Wenn: Ein Erstellungsversuch verwendet ihn erneut mit anderer Groß-/Kleinschreibung.
+# Dann: Einheitsnamen sind innerhalb einer Wehr ohne Beachtung der Groß-/Kleinschreibung eindeutig.
 second_unit_id=$(curl --insecure --silent --fail \
   --cookie "$session_cookie=$session_token" \
   --header 'Content-Type: application/json' \
@@ -633,7 +750,10 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
 test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" --batch --skip-column-names \
   einsatzberichte --execute="SELECT COUNT(*) FROM units WHERE organization_id=1 AND name='Löschgruppe'")" = 1
 
-# Einladungen speichern Anforderung und Ablauf in UTC, gelten sieben Tage und erlauben mehrere Einheitszuordnungen.
+# Szenario: Einladung mit mehreren Einheiten
+# Gegeben: Eine Wehrleitung richtet ein Führungskraftkonto für mehrere Einheiten ein.
+# Wenn: Sie sendet die Einladung und der gespeicherte Token wird ausgewertet.
+# Dann: Einladungen speichern Anforderung und Ablauf in UTC, gelten sieben Tage und erlauben mehrere Einheitszuordnungen.
 invite_status=$(curl --insecure --silent --output invite.json --write-out '%{http_code}' \
   --cookie "$session_cookie=$session_token" \
   --header 'Content-Type: application/json' \
@@ -666,14 +786,20 @@ case "$invite_status" in
   *) cat invite.json >&2; exit 1 ;;
 esac
 
-# Die Wehrleitung kann den eigenen Zugang nicht über die Benutzerverwaltung zurücksetzen.
+# Szenario: Kein administrativer Selbst-Reset
+# Gegeben: Die Wehrleitung ist mit ihrem eigenen Konto angemeldet.
+# Wenn: Sie versucht dieses Konto über die Benutzerverwaltung zurückzusetzen.
+# Dann: Die Wehrleitung kann den eigenen Zugang nicht über die Benutzerverwaltung zurücksetzen.
 admin_user_id=$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" --batch --skip-column-names \
   einsatzberichte --execute="SELECT id FROM users WHERE email='admin@example.test'")
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$session_token" --header 'Content-Type: application/json' --request POST \
   "$base_url/api/users/$admin_user_id/invitation")" = 409
 
-# Profiländerungen erhalten Einmallinks; Passwort- und E-Mail-Änderungen widerrufen sie, Passwortänderungen zusätzlich die Sitzungen.
+# Szenario: Einmallinks bei Kontoänderungen
+# Gegeben: Ein Konto hat ausstehende Links und aktive Sitzungen.
+# Wenn: Profil, E-Mail und Passwort werden getrennt geändert.
+# Dann: Profiländerungen erhalten Einmallinks; Passwort- und E-Mail-Änderungen widerrufen sie, Passwortänderungen zusätzlich die Sitzungen.
 credential_user_id=$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" --batch --skip-column-names einsatzberichte \
   --execute="INSERT INTO users(organization_id,unit_id,name,email,password_hash,role) SELECT organization_id,1,'Zugangsprüfung','credential@example.test',password_hash,'fuehrungskraft' FROM users WHERE id=$admin_user_id; SET @id=LAST_INSERT_ID(); INSERT INTO user_units(user_id,unit_id) VALUES(@id,1); SELECT @id")
 credential_token=$(php -r 'echo bin2hex(random_bytes(32));')
@@ -713,7 +839,10 @@ for change in profile password email both; do
   fi
 done
 
-# Parallele Tokenzugriffe warten auf die eigene users-Primärschlüsselsperre und verwenden nach Kontoänderungen keine veralteten Links oder Adressen.
+# Szenario: Serialisierte Token- und Kontoänderungen
+# Gegeben: Ein weiterer Datenbankzugriff hält die Sperre des betroffenen Benutzers.
+# Wenn: Tokenverarbeitung und Kontoänderung laufen gleichzeitig.
+# Dann: Parallele Tokenzugriffe warten auf die eigene users-Primärschlüsselsperre und verwenden nach Kontoänderungen keine veralteten Links oder Adressen.
 CREDENTIAL_USER_ID="$credential_user_id" CREDENTIAL_TOKEN="$credential_token" API_BASE_URL="$base_url" php -r '
   require "support.php";
   $id=(int)getenv("CREDENTIAL_USER_ID");
@@ -759,6 +888,10 @@ CREDENTIAL_USER_ID="$credential_user_id" CREDENTIAL_TOKEN="$credential_token" AP
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="DELETE FROM users WHERE id=$credential_user_id"
 
+# Szenario: Einladung per E-Mail
+# Gegeben: Die Wehrleitung hat eine Einladung angefordert und der lokale SMTP-Testserver hat sie angenommen.
+# Wenn: Die Einladung und ihre Ablaufzeit werden aus der zugestellten Nachricht gelesen.
+# Dann: Die Nachricht geht an das neue Konto; der Link verwendet ein Fragment und die Frist ist in Europe/Berlin angegeben.
 if [[ -z "${TEST_BASE_URL:-}" ]]; then
   test "$invite_status" = 201
   wait "$smtp_pid"
@@ -770,7 +903,10 @@ if [[ -z "${TEST_BASE_URL:-}" ]]; then
   expected_invite_expiry=$(INVITE_EXPIRY="$invite_expiry" php -r '$date=(new DateTimeImmutable(getenv("INVITE_EXPIRY"),new DateTimeZone("UTC")))->setTimezone(new DateTimeZone("Europe/Berlin")); echo $date->format("d.m.Y")." um ".$date->format("H:i")." Uhr";')
   grep --fixed-strings --quiet "Der Link ist bis zum $expected_invite_expiry (Europe/Berlin) gültig." smtp-messages.log
 
-  # Neueinladungen speichern UTC-Zeitpunkte und ersetzen den Zugang erst bei Mailannahme; ein Mailfehler lässt den alten Zugang unverändert.
+  # Szenario: Neueinladung erst nach Mailannahme wirksam
+  # Gegeben: Ein Benutzer hat einen bestehenden Zugang und die Mailzustellung kann fehlschlagen.
+  # Wenn: Die Wehrleitung versucht die Neueinladung erst mit fehlerhaftem, dann mit funktionierendem Versand.
+  # Dann: Neueinladungen speichern UTC-Zeitpunkte und ersetzen den Zugang erst bei Mailannahme; ein Mailfehler lässt den alten Zugang unverändert.
   reinvite_session_token='eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
   reinvite_session_hash=$(php -r "echo hash('sha256', '$reinvite_session_token');")
   reinvite_user_id=$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" --batch --skip-column-names einsatzberichte \
@@ -806,14 +942,20 @@ if [[ -z "${TEST_BASE_URL:-}" ]]; then
 fi
 rm -f invite.json reinvite-messages.log
 
-# Einsätze akzeptieren ausschließlich gültige ISO-Zeitpunkte.
+# Szenario: Ungültige Einsatzzeitpunkte
+# Gegeben: Die Einsatzanlage erwartet einen ISO-Zeitpunkt.
+# Wenn: Die Anfrage verwendet ungültige Angaben.
+# Dann: Einsätze akzeptieren ausschließlich gültige ISO-Zeitpunkte.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$session_token" \
   --header 'Content-Type: application/json' \
   --data '{"title":"Ungültiger Einsatz","startedAt":"morgen","address":"","unitIds":[1]}' \
   "$base_url/api/incidents")" = 400
 
-# Einsatzzuordnungen werden vollständig und stabil nach Einheit sortiert ausgegeben.
+# Szenario: Stabile Einsatzzuordnungen
+# Gegeben: Einem Einsatz sind mehrere Einheiten zugeordnet.
+# Wenn: Die API liefert die Zuordnungsliste.
+# Dann: Einsatzzuordnungen werden vollständig und stabil nach Einheit sortiert ausgegeben.
 incident_id=$(curl --insecure --silent --fail \
   --cookie "$session_cookie=$session_token" \
   --header 'Content-Type: application/json' \
@@ -823,13 +965,19 @@ incident_id=$(curl --insecure --silent --fail \
 curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base_url/api/incidents" |
   SECOND_UNIT_ID="$second_unit_id" php -r '$incidents=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); $assignments=$incidents[0]["assignments"]; $expected=[1,(int)getenv("SECOND_UNIT_ID")]; sort($expected); assert(array_column($assignments,"unitId")===$expected); assert(is_array($assignments[0]["vehicles"])); assert($incidents[0]["reportStatus"]["key"]==="reports_pending"); assert(count($incidents[0]["reportStatus"]["pendingUnits"])===2);'
 
-# Der letzte erfolgreiche DIVERA-Import wird je Einheit als UTC-Zeitpunkt ausgegeben.
+# Szenario: Letzter Import pro Einheit
+# Gegeben: Für eine Einheit ist ein erfolgreicher DIVERA-Import protokolliert.
+# Wenn: Die API lädt die Einheitsdaten.
+# Dann: Der letzte erfolgreiche DIVERA-Import wird je Einheit als UTC-Zeitpunkt ausgegeben.
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="INSERT INTO divera_imports(unit_id,incident_id,imported_by,imported_at) VALUES(1,$incident_id,1,'2026-08-23 09:00:00')"
 curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base_url/api/units" |
   php -r '$units=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); $unit=array_values(array_filter($units,fn($item)=>$item["id"]===1))[0]; assert($unit["last_divera_import_at"]==="2026-08-23T09:00:00.000Z");'
 
-# Einheitsführungen gehören exakt einer Einheit an; Führungskräfte dürfen mehreren Einheiten angehören.
+# Szenario: Rollenabhängige Einheitszuordnung
+# Gegeben: Mehrere Einheiten stehen in derselben Wehr zur Auswahl.
+# Wenn: Die Verwaltung erstellt oder ändert Einheitsführungen und Führungskräfte.
+# Dann: Einheitsführungen gehören exakt einer Einheit an; Führungskräfte dürfen mehreren Einheiten angehören.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$session_token" \
   --header 'Content-Type: application/json' \
@@ -852,7 +1000,10 @@ MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=ut
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="UPDATE incident_units SET vehicles=JSON_ARRAY(JSON_OBJECT('id','foreign-secret','name','Fremdfahrzeug','own',TRUE)) WHERE incident_id=$incident_id AND unit_id=$second_unit_id"
 
-# Manuelle Einsätze werden nur rollen-, mandanten- und revisionsgerecht ausgeblendet; Daten, Audit und alle übrigen Sichtbarkeitsgrenzen bleiben erhalten.
+# Szenario: Dauerhaftes Ausblenden manueller Einsätze
+# Gegeben: Manuelle und importierte Einsätze mit verschiedenen Zuordnungen, Berichtsständen und Revisionen sind vorhanden.
+# Wenn: Verschiedene Rollen versuchen das Ausblenden und lesen die Ergebnisse über normale Ansichten und Exporte.
+# Dann: Manuelle Einsätze werden nur rollen-, mandanten- und revisionsgerecht ausgeblendet; Daten, Audit und alle übrigen Sichtbarkeitsgrenzen bleiben erhalten.
 deletable_incident_id=$(curl --insecure --silent --fail \
   --cookie "$session_cookie=$leader_token" \
   --header 'Content-Type: application/json' \
@@ -904,6 +1055,10 @@ test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-characte
     (SELECT CONCAT(actor_name,':',actor_role,':',actor_id IS NOT NULL,':',ABS(TIMESTAMPDIFF(SECOND,created_at,UTC_TIMESTAMP()))<=5) FROM incident_deletions WHERE incident_id=$deletable_incident_id)
   )")" = '2:1:1|1|Einheitsleitung Eins:einheitsleitung:1:1'
 
+# Szenario: Manuellen Einsatz mit vorhandenem Bericht ausblenden
+# Gegeben: Für einen manuellen Einsatz liegt bereits ein Bericht vor.
+# Wenn: Einheitsführung und Wehrführung versuchen, ihn auszublenden.
+# Dann: Nur die Wehrführung ist erfolgreich; das PDF ist nicht mehr erreichbar und der Bericht bleibt gespeichert.
 reported_incident_id=$(curl --insecure --silent --fail \
   --cookie "$session_cookie=$session_token" \
   --header 'Content-Type: application/json' \
@@ -926,6 +1081,10 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
 test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" --batch --skip-column-names einsatzberichte \
   --execute="SELECT CONCAT(COUNT(*),':',MAX(narrative='Historischer Bericht')) FROM reports WHERE id=$reported_report_id")" = '1:1'
 
+# Szenario: Manuellen Einsatz mehrerer Einheiten ausblenden
+# Gegeben: Ein manueller Einsatz ist mehr als einer Einheit zugeordnet.
+# Wenn: Einheitsführung und Wehrführung versuchen, ihn auszublenden.
+# Dann: Der Einheitsführung fehlt das Recht, die Wehrführung darf ausblenden.
 multi_incident_id=$(curl --insecure --silent --fail \
   --cookie "$session_cookie=$session_token" \
   --header 'Content-Type: application/json' \
@@ -939,6 +1098,10 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$session_token" --header 'Content-Type: application/json' --request DELETE \
   --data '{"revision":1}' "$base_url/api/incidents/$multi_incident_id")" = 200
 
+# Szenario: DIVERA-Einsatz nicht ausblendbar
+# Gegeben: Ein Einsatz stammt aus DIVERA.
+# Wenn: Die Wehrführung versucht, den Einsatz auszublenden.
+# Dann: Der Aufruf liefert HTTP 409 und der sichtbare Einsatz bleibt als nicht ausblendbar markiert.
 divera_delete_id=$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" --batch --skip-column-names einsatzberichte --execute="
   INSERT INTO incidents(organization_id,divera_id,title,started_at,message,remark,patient,caller,consolidated_text)
   VALUES(1,'not-deletable','DIVERA bleibt','2027-01-08 12:00:00','','','','','');
@@ -955,6 +1118,10 @@ curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base
     assert(count($matches)===1 && $matches[0]["canDelete"]===false);
   '
 
+# Szenario: Einsatz eines anderen Mandanten nicht ausblendbar
+# Gegeben: Ein manueller Einsatz gehört einer anderen Feuerwehr.
+# Wenn: Die Wehrführung versucht, den fremden Einsatz auszublenden.
+# Dann: Der Aufruf behandelt den fremden Einsatz als nicht vorhanden.
 foreign_delete_id=$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" --batch --skip-column-names einsatzberichte --execute="
   INSERT INTO organizations(name) VALUES('Fremde Löschwehr'); SET @organization_id=LAST_INSERT_ID();
   INSERT INTO units(organization_id,name) VALUES(@organization_id,'Fremde Löscheinheit'); SET @unit_id=LAST_INSERT_ID();
@@ -970,7 +1137,10 @@ MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=ut
     DELETE FROM units WHERE organization_id=(SELECT id FROM organizations WHERE name='Fremde Löschwehr');
     DELETE FROM organizations WHERE name='Fremde Löschwehr'"
 
-# Alle zugeordneten Rollen ändern die gemeinsame Übungskennzeichnung revisionssicher; Verlauf, Mandanten und DIVERA-Erhalt bleiben geschützt.
+# Szenario: Gemeinsame Übungskennzeichnung
+# Gegeben: Ein Einsatz ist mehreren Einheiten zugeordnet; fremde und importierte Einsätze existieren ebenfalls.
+# Wenn: Zugeordnete und fremde Rollen ändern die Übungskennzeichnung und ein Import wird wiederholt.
+# Dann: Alle zugeordneten Rollen ändern die gemeinsame Übungskennzeichnung revisionssicher; Verlauf, Mandanten und DIVERA-Erhalt bleiben geschützt.
 exercise_revision=$(curl --insecure --silent --fail --cookie "$session_cookie=$force_token" "$base_url/api/incidents" |
   INCIDENT_ID="$incident_id" php -r '
     $items=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
@@ -1029,7 +1199,10 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$force_token" "$base_url/api/incidents/$unassigned_exercise_id/exercise-history")" = 404
 
-# Die Statistik wahrt Rollen und Mandanten, zählt wehrweit gemeinsame Einsätze einmal und filtert für die Wehrführung nach Einheit.
+# Szenario: Statistik nach Rolle, Mandant und Einheit
+# Gegeben: Mehrere Einheiten teilen sich Einsätze; ein Fremdmandant besitzt eigene Daten.
+# Wenn: Führungskräfte, Einheitsführungen und Wehrführungen fragen die Statistik mit und ohne Filter ab.
+# Dann: Die Statistik wahrt Rollen und Mandanten, zählt wehrweit gemeinsame Einsätze einmal und filtert für die Wehrführung nach Einheit.
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="SET @leader_id=(SELECT id FROM users WHERE email='leitung1@example.test');
     INSERT INTO incidents(organization_id,title,started_at,message,remark,patient,caller,consolidated_text) VALUES
@@ -1065,24 +1238,45 @@ MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=ut
     INSERT INTO units(organization_id,name) VALUES(@foreign_org,'Fremde Einheit'); SET @foreign_unit=LAST_INSERT_ID();
     INSERT INTO incidents(organization_id,title,started_at,message,remark,patient,caller,consolidated_text) VALUES(@foreign_org,'Fremder Statistikeinsatz','2026-09-04T15:00:00.000Z','','','','',''); SET @foreign_incident=LAST_INSERT_ID();
     INSERT INTO incident_units(incident_id,unit_id,vehicles) VALUES(@foreign_incident,@foreign_unit,JSON_ARRAY(JSON_OBJECT('name','Mandantenfahrzeug','own',TRUE)))"
-# Führungskräfte bleiben von der Statistik ausgeschlossen.
+# Szenario: Keine Statistik für Führungskräfte
+# Gegeben: Eine Führungskraft ist angemeldet.
+# Wenn: Sie fragt die Statistik ab.
+# Dann: Führungskräfte bleiben von der Statistik ausgeschlossen.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$force_token" "$base_url/api/statistics?from=2026-09-04&to=2026-09-07")" = 403
-# Einheitsführungen dürfen keine fremde Einheit über den Filter auswählen.
+# Szenario: Fremder Einheitsfilter für Einheitsführung
+# Gegeben: Eine Einheitsführung ist genau ihrer Einheit zugeordnet.
+# Wenn: Sie filtert nach einer anderen Einheit.
+# Dann: Einheitsführungen dürfen keine fremde Einheit über den Filter auswählen.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$leader_token" "$base_url/api/statistics?from=2026-09-04&to=2026-09-07&unit=$second_unit_id")" = 403
-# Wehrführungen dürfen keine Einheit eines fremden Mandanten auswerten.
+# Szenario: Fremder Einheitsfilter für Wehrführung
+# Gegeben: Eine Wehrführung ist auf ihren Mandanten begrenzt.
+# Wenn: Sie fordert einen Einheitsfilter eines anderen Mandanten an.
+# Dann: Wehrführungen dürfen keine Einheit eines fremden Mandanten auswerten.
 foreign_statistics_unit_id=$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" --batch --skip-column-names einsatzberichte --execute="SELECT id FROM units WHERE name='Fremde Einheit'")
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$session_token" "$base_url/api/statistics?from=2026-09-04&to=2026-09-07&unit=$foreign_statistics_unit_id")" = 404
-# Ein vertauschter Statistikzeitraum bleibt ungültig.
+# Szenario: Umgekehrte Statistikgrenzen
+# Gegeben: Die Statistik erwartet einen geordneten Zeitraum.
+# Wenn: Der Anfang liegt nach dem Ende.
+# Dann: Ein vertauschter Statistikzeitraum bleibt ungültig.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$leader_token" "$base_url/api/statistics?from=2026-09-08&to=2026-09-07")" = 400
-# Statistikgrenzen akzeptieren keine Query-Arrays statt eines Datumsstrings.
+# Szenario: Array statt Statistikdatum
+# Gegeben: Ein Statistikdatum muss ein Datumsstring sein.
+# Wenn: Die Query übermittelt es als Array.
+# Dann: Statistikgrenzen akzeptieren keine Query-Arrays statt eines Datumsstrings.
 for date_field in from to; do
   test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$leader_token" \
     "$base_url/api/statistics?$date_field%5B%5D=2026-09-04")" = 400
 done
-# Der optionale Einheitsfilter akzeptiert keine Query-Arrays statt einer ID.
+# Szenario: Array statt Einheits-ID
+# Gegeben: Der optionale Statistikfilter erwartet eine einzelne Einheit.
+# Wenn: Die Query sendet den Wert als Array.
+# Dann: Der optionale Einheitsfilter akzeptiert keine Query-Arrays statt einer ID.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$session_token" \
   "$base_url/api/statistics?from=2026-09-04&to=2026-09-07&unit%5B%5D=1")" = 400
-# Alarmierte Fahrzeuge anderer Einheiten erscheinen nicht in der Statistik.
+# Szenario: Fremde Alarmfahrzeuge in der Statistik
+# Gegeben: Ein Einsatz enthält eigene und fremde Alarmfahrzeuge.
+# Wenn: Die Statistik der Einheit wird erstellt.
+# Dann: Alarmierte Fahrzeuge anderer Einheiten erscheinen nicht in der Statistik.
 curl --insecure --silent --fail --cookie "$session_cookie=$leader_token" "$base_url/api/statistics?from=2026-09-04&to=2026-09-07" |
   php -r '
     $data=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
@@ -1103,7 +1297,10 @@ curl --insecure --silent --fail --cookie "$session_cookie=$leader_token" "$base_
     assert(!str_contains(json_encode($data,JSON_THROW_ON_ERROR),"Mandantenfahrzeug"));
     assert(!str_contains(json_encode($data,JSON_THROW_ON_ERROR),"Fremdes Statistikmitglied"));
   '
-# Die Wehrstatistik zählt gemeinsame Einsätze einmal, vergleicht Einheiten und enthält nur Daten des eigenen Mandanten.
+# Szenario: Wehrweite Einsatzstatistik
+# Gegeben: Mehrere Einheiten teilen sich einen Einsatz; eine andere Wehr hat eigene Daten.
+# Wenn: Die Wehrführung ruft die wehrweite Statistik ab.
+# Dann: Die Wehrstatistik zählt gemeinsame Einsätze einmal, vergleicht Einheiten und enthält nur Daten des eigenen Mandanten.
 curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base_url/api/statistics?from=2026-09-04&to=2026-09-07" |
   SECOND_UNIT_ID="$second_unit_id" php -r '
     $data=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
@@ -1118,7 +1315,10 @@ curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base
     assert(in_array("Fremdes Statistikmitglied",array_column($data["members"],"name"),true));
     assert(!str_contains(json_encode($data,JSON_THROW_ON_ERROR),"Mandantenfahrzeug"));
   '
-# Der Wehrführungsfilter liefert dieselbe einheitsbezogene Sicht wie die gewählte Einheit.
+# Szenario: Wehrstatistik nach Einheit gefiltert
+# Gegeben: Für dieselbe Einheit kann eine Einheitsführung ihre Statistik abrufen.
+# Wenn: Die Wehrführung setzt den Einheitsfilter auf diese Einheit.
+# Dann: Der Wehrführungsfilter liefert dieselbe einheitsbezogene Sicht wie die gewählte Einheit.
 curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base_url/api/statistics?from=2026-09-04&to=2026-09-07&unit=$second_unit_id" |
   SECOND_UNIT_ID="$second_unit_id" php -r '
     $data=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
@@ -1139,7 +1339,10 @@ MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=ut
     DELETE FROM units WHERE organization_id=(SELECT id FROM organizations WHERE name='Fremde Statistikwehr');
     DELETE FROM organizations WHERE name='Fremde Statistikwehr'"
 
-# Nicht-Wehrführungen sehen nur aktuell zugeordnete Einheiten, Fahrzeuge und rollenbezogene Berichtsstatus.
+# Szenario: Sichtbare Einheiten und Berichtsstatus
+# Gegeben: Benutzer besitzen unterschiedliche aktuelle Einheitszuordnungen und Rollen.
+# Wenn: Die Benutzer fragen Einsatz- und Ressourcendaten ab.
+# Dann: Nicht-Wehrführungen sehen nur aktuell zugeordnete Einheiten, Fahrzeuge und rollenbezogene Berichtsstatus.
 curl --insecure --silent --fail --cookie "$session_cookie=$force_token" "$base_url/api/units" |
   php -r '$units=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); assert(array_column($units,"id")===[1]);'
 curl --insecure --silent --fail --cookie "$session_cookie=$force_token" "$base_url/api/incidents" |
@@ -1154,7 +1357,10 @@ curl --insecure --silent --fail --cookie "$session_cookie=$force_token" "$base_u
 test "$(incident_status "$force_token" "$incident_id")" = report_required
 test "$(incident_status "$leader_token" "$incident_id")" = report_required
 
-# Berichte starten rollenabhängig, bleiben bis zur jeweiligen Übergabe verborgen und speichern die Fachdaten.
+# Szenario: Rollenabhängiger Berichtsstart und Übergabe
+# Gegeben: Autoren mit unterschiedlichen Rollen können Berichte anlegen.
+# Wenn: Berichte werden erstellt und vor sowie nach Übergaben abgefragt.
+# Dann: Berichte starten rollenabhängig, bleiben bis zur jeweiligen Übergabe verborgen und speichern die Fachdaten.
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="INSERT INTO vehicles(unit_id,divera_id,name) VALUES(1,'manual-extra','Zusatzfahrzeug'),(1,'manual-on-scene-name','Vor Ort'),($second_unit_id,'foreign-extra','Fremdfahrzeug');
     INSERT INTO members(id,organization_id,divera_id,name) VALUES(100,1,'test-100','Person 100');
@@ -1163,7 +1369,10 @@ report_payload='{"unitId":1,"foreign_id":"manipuliert","divera_id":"manipuliert"
 base_report_payload="$report_payload"
 report_with_additional_vehicle="${report_payload/\"crew\":[]/\"additionalVehicles\":[\"Zusatzfahrzeug\"],\"crew\":[{\"memberId\":100,\"vehicle\":\"Zusatzfahrzeug\",\"role\":\"maschinist\"}]}"
 
-# Ein von der Wehrführung erstellter Bericht ist für die zugeordnete Einheitsführung und alle Führungskräfte lesbar; die Einschränkung sperrt Details und PDFs revisionsgeschützt.
+# Szenario: Wehrführungsbericht und Einschränkung
+# Gegeben: Die Wehrführung erstellt einen Einheitsbericht.
+# Wenn: Zugeordnete Rollen lesen den Bericht; die Wehrführung schränkt ihn revisionsgeschützt ein.
+# Dann: Ein von der Wehrführung erstellter Bericht ist für die zugeordnete Einheitsführung und alle Führungskräfte lesbar; die Einschränkung sperrt Details und PDFs revisionsgeschützt.
 admin_incident_id=$(curl --insecure --silent --fail \
   --cookie "$session_cookie=$session_token" \
   --header 'Content-Type: application/json' \
@@ -1202,7 +1411,10 @@ for token in "$force_token" "$other_force_token" "$leader_token"; do
     INCIDENT_ID="$admin_incident_id" php -r '$items=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); $incident=array_values(array_filter($items,fn($item)=>$item["id"]===(int)getenv("INCIDENT_ID")))[0]; $assignment=$incident["assignments"][0]; assert($assignment["reportRestricted"]===true); assert(!array_key_exists("reportAuthorName",$assignment)); assert($assignment["vehicles"][0]["name"]==="Admin-HLF");'
 done
 assert_pdf "$force_token" "/api/incidents/$admin_incident_id/pdf" 'Administrativer Bericht|Admin-HLF' 'Adminbericht sichtbar'
-# Eingeschränkte Einsätze zählen für die Einheitsführung weiter; berichtsbezogene Personal-, Fahrzeug- und Berichtswerte bleiben ausschließlich der Wehrführung vorbehalten.
+# Szenario: Statistik eingeschränkter Berichte
+# Gegeben: Ein eingeschränkter Bericht enthält Personal und zusätzliche Fahrzeuge.
+# Wenn: Einheitsführung und Wehrführung fragen die Statistik ab.
+# Dann: Eingeschränkte Einsätze zählen für die Einheitsführung weiter; berichtsbezogene Personal-, Fahrzeug- und Berichtswerte bleiben ausschließlich der Wehrführung vorbehalten.
 curl --insecure --silent --fail --cookie "$session_cookie=$leader_token" "$base_url/api/statistics?from=2026-08-24&to=2026-08-24" |
   php -r '$data=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); assert($data["totals"]===["incidents"=>1,"regularIncidents"=>1,"exercises"=>0,"reports"=>0,"crewAssignments"=>0,"averageCrew"=>null]); assert($data["alarmedVehicles"]===[["name"=>"Admin-HLF","own"=>true,"count"=>1]]); assert($data["additionalVehicles"]===[] && $data["members"]===[]);'
 curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base_url/api/statistics?from=2026-08-24&to=2026-08-24&unit=1" |
@@ -1217,7 +1429,10 @@ curl --insecure --silent --fail \
   --data "{\"isRestricted\":false,\"revision\":$admin_restricted_revision}" "$base_url/api/reports/$admin_report_id/restricted" >/dev/null
 curl --insecure --silent --fail --cookie "$session_cookie=$leader_token" "$base_url/api/incidents/$admin_incident_id/reports" |
   php -r '$reports=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); assert(count($reports)===1 && $reports[0]["is_restricted"]===false);'
-# Nach aufgehobener Einschränkung darf die Wehrführung zurückgeben; im aktiven unit_review kann sie keine neue Einschränkung setzen.
+# Szenario: Rückgabe nach aufgehobener Einschränkung
+# Gegeben: Ein Einheitsbericht ist in der Wehrführungsprüfung eingeschränkt.
+# Wenn: Die Wehrführung hebt die Einschränkung auf, gibt den Bericht zurück und versucht, ihn erneut einzuschränken.
+# Dann: Nach aufgehobener Einschränkung darf die Wehrführung zurückgeben; im aktiven unit_review kann sie keine neue Einschränkung setzen.
 admin_unrestricted_revision=$(curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base_url/api/incidents/$admin_incident_id/reports" |
   php -r '$reports=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); echo $reports[0]["revision"];')
 curl --insecure --silent --fail \
@@ -1231,6 +1446,10 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="DELETE FROM incidents WHERE id=$admin_incident_id"
 
+# Szenario: Erster Bericht für einen manuellen Einsatz
+# Gegeben: Ein manueller Einsatz ist der Führungskraft zugeordnet.
+# Wenn: Sie legt einen Einheitsbericht mit laufender Nummer und Fachdaten an.
+# Dann: Die API liefert eine gültige ID und speichert Bericht, Berichtsjahr und Fachdaten im Entwurf, ohne DIVERA-Daten zu erzeugen.
 report_id=$(curl --insecure --silent --fail \
   --cookie "$session_cookie=$force_token" \
   --header 'Content-Type: application/json' \
@@ -1247,7 +1466,10 @@ test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-characte
 test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" --batch --skip-column-names \
   einsatzberichte --execute="SELECT CONCAT(COALESCE(foreign_id,''),'|',COALESCE(divera_id,'')) FROM incidents WHERE id=$incident_id")" = '|'
 
-# Ungültige Kontakt-, Aufgliederungs-, Besatzungs-, Fahrzeug- und Datumstypen liefern 400 ohne Änderungen, auch bei später Textvalidierung.
+# Szenario: Typfehler in strukturierten Berichtsdaten
+# Gegeben: Ein Bericht kann Kontakte, Aufgliederung, Besatzung, Fahrzeuge und Zeiten enthalten.
+# Wenn: Bearbeitungen senden ungültige Typen sowie einen später abgelehnten Textwert.
+# Dann: Ungültige Kontakt-, Aufgliederungs-, Besatzungs-, Fahrzeug- und Datumstypen liefern 400 ohne Änderungen, auch bei später Textvalidierung.
 API_BASE_URL="$base_url" COOKIE="$session_cookie=$force_token" INCIDENT_ID="$incident_id" REPORT_ID="$report_id" \
   PAYLOAD="$report_with_additional_vehicle" php -r '
   $call=function(string $path, ?object $payload=null): array {
@@ -1269,7 +1491,10 @@ API_BASE_URL="$base_url" COOKIE="$session_cookie=$force_token" INCIDENT_ID="$inc
   foreach(["created_at","updated_at","alarmed_at","ended_at"] as $field) {
     if(!preg_match("/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/D",$loaded->$field)) throw new RuntimeException("Berichtszeit ist nicht ISO-UTC");
   }
-  // Typfehler benennen die Objektgruppe, nicht das darin enthaltene Namens- oder Dienstgradfeld.
+  // Szenario: Fehlermeldung für eine ungültige Berichtsgruppe
+  // Gegeben: Kontakte und Einsatzleitung erwarten jeweils ein Objekt.
+  // Wenn: Eine Berichtsänderung sendet stattdessen eine Liste.
+  // Dann: Der Typfehler nennt die betroffene Objektgruppe, nicht ein einzelnes Namens- oder Dienstgradfeld.
   foreach(["damagedParty"=>"Geschädigte Person","damagingParty"=>"Schädiger","incidentCommand"=>"Einsatzleitung"] as $group=>$label) {
     $data=json_decode(getenv("PAYLOAD"),false,512,JSON_THROW_ON_ERROR);
     $data->$group=[]; $data->revision=$loaded->revision;
@@ -1304,7 +1529,10 @@ API_BASE_URL="$base_url" COOKIE="$session_cookie=$force_token" INCIDENT_ID="$inc
   }
 '
 
-# Fehlend, null und leere Objekte leeren optionale Kontakte; leere Listen bleiben Listen, gültige Textskalare und kanonische ID-Strings bleiben verwendbar.
+# Szenario: Optionale Werte und native Datentypen
+# Gegeben: Ein Bericht enthält optionale Kontakte und Listen.
+# Wenn: Änderungen verwenden fehlende, leere und gültige skalare Werte.
+# Dann: Fehlend, null und leere Objekte leeren optionale Kontakte; leere Listen bleiben Listen, gültige Textskalare und kanonische ID-Strings bleiben verwendbar.
 API_BASE_URL="$base_url" COOKIE="$session_cookie=$force_token" INCIDENT_ID="$incident_id" REPORT_ID="$report_id" \
   PAYLOAD="$report_with_additional_vehicle" php -r '
   $call=function(?object $payload=null): array {
@@ -1337,7 +1565,10 @@ API_BASE_URL="$base_url" COOKIE="$session_cookie=$force_token" INCIDENT_ID="$inc
     throw new RuntimeException("Gültige skalare Eingabe verändert");
   }
   $data=json_decode(getenv("PAYLOAD"),false,512,JSON_THROW_ON_ERROR);
-  // Gültige kürzere Sekundenbruchteile bleiben erlaubt und erscheinen kanonisch mit drei Millisekundenstellen.
+  // Szenario: Sekundenbruchteile in Berichtszeiten
+  // Gegeben: Die API akzeptiert ISO-Zeitpunkte mit Sekundenbruchteilen.
+  // Wenn: Das Einsatzende wird mit einer, zwei oder drei Nachkommastellen gespeichert.
+  // Dann: Der ausgegebene Zeitpunkt enthält kanonisch drei Millisekundenstellen.
   foreach(["1","12","123"] as $fraction) {
     $prefix=substr($data->endedAt,0,20);
     $data->endedAt=$prefix.$fraction."Z";
@@ -1349,7 +1580,10 @@ API_BASE_URL="$base_url" COOKIE="$session_cookie=$force_token" INCIDENT_ID="$inc
   $data->revision=$saved->revision; $call($data);
 '
 
-# Personal kann als „Vor Ort“ gespeichert und ausgegeben werden, ohne den Wert als Fahrzeug zu führen.
+# Szenario: Besatzungsziel „Vor Ort“ ohne Fahrzeug
+# Gegeben: Ein Bericht hat Personal ohne Fahrzeug am Einsatzort.
+# Wenn: Die Besatzung wird gespeichert und erneut abgerufen.
+# Dann: Personal kann als „Vor Ort“ gespeichert und ausgegeben werden, ohne den Wert als Fahrzeug zu führen.
 on_scene_payload="${base_report_payload/\"crew\":[]/\"crew\":[{\"memberId\":100,\"vehicle\":\"\",\"target\":\"on_scene\",\"role\":\"besatzung\"}]}"
 curl --insecure --silent --fail --cookie "$session_cookie=$force_token" --header 'Content-Type: application/json' \
   --request PUT --data "$(report_data "$on_scene_payload")" "$base_url/api/reports/$report_id" >/dev/null
@@ -1357,7 +1591,10 @@ curl --insecure --silent --fail --cookie "$session_cookie=$force_token" "$base_u
   php -r '$report=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR)[0]; assert($report["vehicles"]===""); assert($report["crew"]===[["memberId"=>100,"name"=>"Person 100","vehicle"=>"","target"=>"on_scene","role"=>"besatzung"]]);'
 assert_pdf "$force_token" "/api/reports/$report_id/pdf" 'Vor Ort \(ohne Fahrzeug\) | Besatzung: Person 100'
 
-# Ein reales Fahrzeug namens „Vor Ort“ bleibt davon getrennt und erlaubt weiterhin Fahrzeugfunktionen.
+# Szenario: Echtes Fahrzeug namens „Vor Ort“
+# Gegeben: Ein Fahrzeug heißt genau wie das fahrzeuglose Besatzungsziel.
+# Wenn: Der Bericht speichert eine Fahrzeugfunktion für dieses echte Fahrzeug.
+# Dann: Ein reales Fahrzeug namens „Vor Ort“ bleibt davon getrennt und erlaubt weiterhin Fahrzeugfunktionen.
 named_vehicle_payload="${base_report_payload/\"crew\":[]/\"additionalVehicles\":[\"Vor Ort\"],\"crew\":[{\"memberId\":100,\"vehicle\":\"Vor Ort\",\"target\":\"vehicle\",\"role\":\"maschinist\"}]}"
 curl --insecure --silent --fail --cookie "$session_cookie=$force_token" --header 'Content-Type: application/json' \
   --request PUT --data "$(report_data "$named_vehicle_payload")" "$base_url/api/reports/$report_id" >/dev/null
@@ -1365,7 +1602,10 @@ curl --insecure --silent --fail --cookie "$session_cookie=$force_token" "$base_u
   php -r '$report=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR)[0]; assert($report["vehicles"]==="Vor Ort"); assert($report["crew"]===[["memberId"=>100,"name"=>"Person 100","vehicle"=>"Vor Ort","target"=>"vehicle","role"=>"maschinist"]]);'
 assert_pdf "$force_token" "/api/reports/$report_id/pdf" 'Fahrzeuge: Vor Ort|Vor Ort | Maschinist: Person 100'
 
-# Zwei geladene Editoren: Der erste speichert, der zweite darf weder Text noch native Besatzungslisten oder Zusatzfahrzeuge überschreiben.
+# Szenario: Zwei Editoren desselben Berichts
+# Gegeben: Zwei Editoren haben denselben Bericht mit identischer Revision geladen.
+# Wenn: Der erste speichert; der zweite sendet ältere Änderungen.
+# Dann: Zwei geladene Editoren: Der erste speichert, der zweite darf weder Text noch native Besatzungslisten oder Zusatzfahrzeuge überschreiben.
 editor_one=$(report_data "$report_with_additional_vehicle")
 editor_two=$(report_data "${base_report_payload/Ursprünglich/Veralteter Text}")
 curl --insecure --silent --fail --cookie "$session_cookie=$force_token" --header 'Content-Type: application/json' \
@@ -1379,12 +1619,18 @@ EDITOR_ONE="$editor_one" SAVED_REPORT="$saved_report" php -r '
   assert($saved["additionalVehicles"]===["Zusatzfahrzeug"]);
   assert($saved["crew"][0]["memberId"]===100);
 '
-# Eine veraltete Berichtsrevision meldet HTTP 409 mit einem kontextneutralen Hinweis auf den geladenen Stand.
+# Szenario: Veraltete Berichtsrevision
+# Gegeben: Die gespeicherte Berichtsrevision wurde erhöht.
+# Wenn: Ein Bearbeiter sendet seine alte Revision.
+# Dann: Eine veraltete Berichtsrevision meldet HTTP 409 mit einem kontextneutralen Hinweis auf den geladenen Stand.
 test "$(curl --insecure --silent --write-out '|%{http_code}' --cookie "$session_cookie=$force_token" \
   --header 'Content-Type: application/json' --request PUT --data "$editor_two" "$base_url/api/reports/$report_id")" = '{"error":"Der geladene Stand wurde inzwischen geändert."}|409'
 test "$(curl --insecure --silent --fail --cookie "$session_cookie=$force_token" "$base_url/api/incidents/$incident_id/reports")" = "$saved_report"
 
-# Eine wartende Bearbeitung sperrt zuerst den Einsatz und prüft die Revision erst nach dem konkurrierenden Commit erneut.
+# Szenario: Konkurrierende Berichtsänderung
+# Gegeben: Eine Transaktion hält die Einsatzsperre, während ein zweiter Editor denselben Bericht lädt.
+# Wenn: Die wartende Bearbeitung läuft nach dem Commit weiter.
+# Dann: Eine wartende Bearbeitung sperrt zuerst den Einsatz und prüft die Revision erst nach dem konkurrierenden Commit erneut.
 REPORT_ID="$report_id" INCIDENT_ID="$incident_id" COOKIE="$session_cookie=$force_token" \
   PAYLOAD="$(report_data "$base_report_payload")" API_BASE_URL="$base_url" php -r '
   require "support.php";
@@ -1428,7 +1674,10 @@ REPORT_ID="$report_id" INCIDENT_ID="$incident_id" COOKIE="$session_cookie=$force
 '
 saved_report=$(curl --insecure --silent --fail --cookie "$session_cookie=$force_token" "$base_url/api/incidents/$incident_id/reports")
 
-# Fehlende und ungültige Revisionen werden vor jeder fachlichen Mutation abgewiesen.
+# Szenario: Revision als Pflichtangabe
+# Gegeben: Ein existierender Bericht und schreibberechtigte Rollen.
+# Wenn: Schreib- und Workflowaufrufe senden keine gültige Revision.
+# Dann: Fehlende und ungültige Revisionen werden vor jeder fachlichen Mutation abgewiesen.
 for invalid_revision in null 0 -1 1.5 true '"1"' '[]' '{}' 4294967296; do
   invalid_payload=$(PAYLOAD="$report_with_additional_vehicle" REVISION="$invalid_revision" php -r '
     $data=json_decode(getenv("PAYLOAD"),true,512,JSON_THROW_ON_ERROR);
@@ -1442,14 +1691,20 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' -
   --header 'Content-Type: application/json' --request PUT --data "$report_with_additional_vehicle" "$base_url/api/reports/$report_id")" = 400
 test "$(curl --insecure --silent --fail --cookie "$session_cookie=$force_token" "$base_url/api/incidents/$incident_id/reports")" = "$saved_report"
 
-# Zusätzliche Fahrzeuge stammen aus dem aktuellen Stamm der Berichtseinheit, sind Besatzungsziele und für fremde Rollen sowie Einheiten gesperrt.
+# Szenario: Zusatzfahrzeuge der eigenen Einheit
+# Gegeben: Der Fahrzeugstamm enthält eigene und fremde Fahrzeuge.
+# Wenn: Die Berichtsbearbeitung prüft Zusatzfahrzeuge und Besatzungsziele aus beiden Gruppen.
+# Dann: Zusätzliche Fahrzeuge stammen aus dem aktuellen Stamm der Berichtseinheit, sind Besatzungsziele und für fremde Rollen sowie Einheiten gesperrt.
 test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" --batch --skip-column-names \
   einsatzberichte --execute="SELECT CONCAT((SELECT GROUP_CONCAT(vehicle) FROM report_additional_vehicles WHERE report_id=$report_id_int),'|',(SELECT vehicle FROM report_crew WHERE report_id=$report_id_int AND member_id=100))")" = 'Zusatzfahrzeug|Zusatzfahrzeug'
 curl --insecure --silent --fail --cookie "$session_cookie=$force_token" "$base_url/api/incidents/$incident_id/reports" |
   php -r '$reports=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); assert($reports[0]["additionalVehicles"]===["Zusatzfahrzeug"]);'
 assert_pdf "$force_token" "/api/reports/$report_id/pdf" 'Zusätzliche Fahrzeuge: Zusatzfahrzeug|Zusatzfahrzeug | Maschinist: Person 100'
 foreign_vehicle_payload="${report_payload/\"crew\":[]/\"additionalVehicles\":[\"Fremdfahrzeug\"],\"crew\":[]}"
-# Eine aktuelle Revision umgeht nicht die Fremdfahrzeugprüfung.
+# Szenario: Fremdfahrzeug trotz gültiger Revision
+# Gegeben: Ein eigener Bericht mit aktueller Revision und ein fremdes Fahrzeug.
+# Wenn: Die Führungskraft versucht, das fremde Fahrzeug hinzuzufügen.
+# Dann: Eine aktuelle Revision umgeht nicht die Fremdfahrzeugprüfung.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$force_token" --header 'Content-Type: application/json' --request PUT \
   --data "$(report_data "$foreign_vehicle_payload")" "$base_url/api/reports/$report_id")" = 400
@@ -1457,34 +1712,43 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$other_force_token" --header 'Content-Type: application/json' --request PUT \
   --data "$report_with_additional_vehicle" "$base_url/api/reports/$report_id")" = 403
 
-# Ein aus dem aktuellen Stamm verschwundenes Zusatzfahrzeug bleibt unverändert erhalten, kann aber keiner anderen Person neu zugeordnet werden.
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="DELETE FROM vehicles WHERE unit_id=1 AND divera_id='manual-extra';
     INSERT INTO members(id,organization_id,divera_id,name) VALUES(99,1,'test-99','Person 99');
     INSERT INTO member_units(member_id,unit_id) VALUES(99,1)"
-# Die geladene Revision erlaubt den Erhalt der historischen Fahrzeugzuordnung.
+# Szenario: Historische Zuordnung beibehalten
+# Gegeben: Ein zugeordnetes Zusatzfahrzeug fehlt inzwischen im Fahrzeugstamm.
+# Wenn: Die Führungskraft speichert den Bericht mit aktueller Revision und unveränderter Zuordnung.
+# Dann: Die historische Fahrzeugzuordnung wird akzeptiert.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$force_token" --header 'Content-Type: application/json' --request PUT \
   --data "$(report_data "$report_with_additional_vehicle")" "$base_url/api/reports/$report_id")" = 200
 historical_new_assignment=$(printf '%s' "$report_with_additional_vehicle" | php -r '$data=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); $data["crew"][0]["memberId"]=99; echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);')
-# Auch mit aktueller Revision bleibt eine neue historische Fahrzeugzuordnung unzulässig.
+# Szenario: Historische Zuordnung nicht erweitern
+# Gegeben: Ein historisches Fahrzeug ist nicht mehr neu auswählbar.
+# Wenn: Eine aktuelle Bearbeitung versucht eine neue Zuordnung.
+# Dann: Auch mit aktueller Revision bleibt eine neue historische Fahrzeugzuordnung unzulässig.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$force_token" --header 'Content-Type: application/json' --request PUT \
   --data "$(report_data "$historical_new_assignment")" "$base_url/api/reports/$report_id")" = 400
 
-# Ein zusätzliches Fahrzeug kann erst entfernt werden, nachdem seine Besatzung im selben Speichervorgang entfernt wurde.
+# Szenario: Besetztes Zusatzfahrzeug nicht entfernen
+# Gegeben: Der geladene Bericht hat ein besetztes Zusatzfahrzeug.
+# Wenn: Die Führungskraft entfernt das Fahrzeug, aber nicht die Besatzung, und speichert mit aktueller Revision.
+# Dann: Die API weist die Änderung wegen der verbliebenen Besatzung zurück.
 vehicle_removed_with_crew=$(printf '%s' "$report_with_additional_vehicle" | php -r '$data=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); $data["additionalVehicles"]=[]; echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);')
-# Die aktuelle Revision ersetzt nicht die Prüfung verbliebener Besatzung.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$force_token" --header 'Content-Type: application/json' --request PUT \
   --data "$(report_data "$vehicle_removed_with_crew")" "$base_url/api/reports/$report_id")" = 400
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="DELETE FROM members WHERE id=99"
 
-# Wird das Zusatzfahrzeug später von DIVERA alarmiert, wird der doppelte Berichtseintrag beim Speichern entfernt, ohne die Besatzung zu blockieren.
+# Szenario: Zusatzfahrzeug wird alarmiert
+# Gegeben: Ein Zusatzfahrzeug ist bereits im Bericht gespeichert.
+# Wenn: Es erscheint später als Alarmfahrzeug und der Bericht wird mit aktueller Revision gespeichert.
+# Dann: Der doppelte Berichtseintrag wird entfernt, ohne die Besatzung zu blockieren.
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="UPDATE incident_units SET vehicles=JSON_ARRAY(JSON_OBJECT('id','manual-extra','name','Zusatzfahrzeug','own',TRUE)) WHERE incident_id=$incident_id AND unit_id=1"
-# Mit aktueller Revision kann das inzwischen alarmierte Zusatzfahrzeug bereinigt werden.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$force_token" --header 'Content-Type: application/json' --request PUT \
   --data "$(report_data "$report_with_additional_vehicle")" "$base_url/api/reports/$report_id")" = 200
@@ -1493,20 +1757,29 @@ test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-characte
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="UPDATE incident_units SET vehicles=JSON_ARRAY() WHERE incident_id=$incident_id AND unit_id=1;
     INSERT INTO vehicles(unit_id,divera_id,name) VALUES(1,'manual-extra','Zusatzfahrzeug')"
-# Das erneut verfügbare Zusatzfahrzeug wird mit aktueller Revision gespeichert.
+# Szenario: Wieder verfügbares Zusatzfahrzeug
+# Gegeben: Das Fahrzeug ist erneut als Zusatzfahrzeug verfügbar.
+# Wenn: Die Führungskraft nimmt es in der aktuellen Bearbeitung auf.
+# Dann: Das erneut verfügbare Zusatzfahrzeug wird mit aktueller Revision gespeichert.
 curl --insecure --silent --fail \
   --cookie "$session_cookie=$force_token" --header 'Content-Type: application/json' --request PUT \
   --data "$(report_data "$report_with_additional_vehicle")" "$base_url/api/reports/$report_id" >/dev/null
 
 report_payload=$(printf '%s' "$base_report_payload" | php -r '$data=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); $data["additionalVehicles"]=["Zusatzfahrzeug"]; echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);')
-# Eine aktuelle Bearbeitung darf die Besatzung entfernen und das Zusatzfahrzeug behalten.
+# Szenario: Besatzung ohne Fahrzeugentfernung lösen
+# Gegeben: Ein historisches Zusatzfahrzeug hat eine Besatzung.
+# Wenn: Eine aktuelle Bearbeitung leert nur die Besatzung.
+# Dann: Eine aktuelle Bearbeitung darf die Besatzung entfernen und das Zusatzfahrzeug behalten.
 curl --insecure --silent --fail \
   --cookie "$session_cookie=$force_token" --header 'Content-Type: application/json' --request PUT \
   --data "$(report_data "$report_payload")" "$base_url/api/reports/$report_id" >/dev/null
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="DELETE FROM members WHERE id=100"
 
-# Ein individuelles Einsatzende am Folgetag bleibt erhalten; mitgesendete Formulardaten ändern die Alarmierung nicht.
+# Szenario: Einsatzende am Folgetag
+# Gegeben: Der Bericht hat eine fest vorgegebene Alarmierung.
+# Wenn: Die Führungskraft speichert ein Ende am Folgetag und sendet weitere Formularwerte mit.
+# Dann: Ein individuelles Einsatzende am Folgetag bleibt erhalten; mitgesendete Formulardaten ändern die Alarmierung nicht.
 next_day_payload=$(printf '%s' "$report_payload" | php -r '
   $data=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
   $data["endedAt"]="2026-08-23T00:30:00.000Z";
@@ -1521,9 +1794,11 @@ curl --insecure --silent --fail --cookie "$session_cookie=$force_token" \
 test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" --user="$DB_USER" --batch --skip-column-names \
   einsatzberichte --execute="SELECT r.ended_at='2026-08-23T00:30:00.000Z' AND r.alarmed_at=i.started_at FROM reports r JOIN incidents i ON i.id=r.incident_id WHERE r.id=$report_id_int")" = 1
 
-# Ausrücke- und Eintreffzeit können bei einem abgebrochenen Einsatz geleert werden.
+# Szenario: Abgebrochener Einsatz ohne Ausrücke- und Eintreffzeit
+# Gegeben: Ein Bericht enthält optionale Ausrücke- und Eintreffzeiten.
+# Wenn: Die Führungskraft leert die beiden Zeitpunkte und speichert mit aktueller Revision.
+# Dann: Beide Zeitpunkte bleiben leer.
 report_without_travel_times="${report_payload/\"departedAt\":\"2026-08-22T18:05:00.000Z\",\"arrivedAt\":\"2026-08-22T18:10:00.000Z\"/\"departedAt\":null,\"arrivedAt\":null}"
-# Auch das Leeren optionaler Zeiten verlangt die aktuelle Berichtsrevision.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$force_token" \
   --header 'Content-Type: application/json' \
@@ -1533,6 +1808,10 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
 test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" --batch --skip-column-names \
   einsatzberichte --execute="SELECT departed_at IS NULL AND arrived_at IS NULL FROM reports WHERE id=$report_id_int")" = 1
 
+# Szenario: Rollenbezogene Berichtslesesicht und PDFs vor der Übergabe
+# Gegeben: Der Einheitsbericht ist ein Entwurf und der Einsatz ist als Übung markiert.
+# Wenn: Autor, andere Führungskraft, Einheits- und Wehrführung rufen Berichte, Status und PDFs ab.
+# Dann: Nur der Autor sieht den Entwurf und darf das Einzel-PDF öffnen; die Einsatzakte enthält nur die jeweils zulässigen Angaben.
 test "$(curl --insecure --silent --fail --cookie "$session_cookie=$leader_token" "$base_url/api/incidents/$incident_id/reports")" = '[]'
 test "$(curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base_url/api/incidents/$incident_id/reports")" = '[]'
 test "$(incident_status "$force_token" "$incident_id")" = report_required
@@ -1544,7 +1823,10 @@ assert_pdf "$other_force_token" "/api/incidents/$incident_id/pdf" 'Rollenbezogen
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$leader_token" "$base_url/api/reports/$report_id/pdf")" = 404
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$session_token" "$base_url/api/reports/$report_id/pdf")" = 404
 
-# PDF-Endpunkte geben keine Daten eines fremden Mandanten preis.
+# Szenario: Mandantengrenze beim PDF-Export
+# Gegeben: Ein Einsatz und seine Berichte gehören einer fremden Wehr.
+# Wenn: Ein angemeldeter Benutzer ruft deren PDF-Endpunkte auf.
+# Dann: PDF-Endpunkte geben keine Daten eines fremden Mandanten preis.
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="INSERT INTO organizations(id,name) VALUES(900,'Fremde Wehr');
     INSERT INTO units(id,organization_id,name) VALUES(900,900,'Fremde Einheit');
@@ -1558,7 +1840,10 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' -
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$session_token" "$base_url/api/reports/900/pdf")" = 404
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$session_token" "$base_url/api/incidents/900/consolidation/pdf")" = 404
 
-# Versionsangaben eröffnen weder fremde Mandanten noch zusätzliche Rollenrechte auf schreibende Berichtswege.
+# Szenario: Berechtigungen trotz Versionsangaben
+# Gegeben: Ein fremder Einsatz und Rollen ohne das jeweilige Schreibrecht.
+# Wenn: Die Benutzer schicken Versionsangaben bei mutierenden Berichtsaufrufen mit.
+# Dann: Versionsangaben eröffnen weder fremde Mandanten noch zusätzliche Rollenrechte auf schreibende Berichtswege.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$session_token" \
   --header 'Content-Type: application/json' --request PUT --data '{"revision":1}' "$base_url/api/reports/900")" = 404
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$session_token" \
@@ -1568,20 +1853,29 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' -
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$force_token" \
   --header 'Content-Type: application/json' --request PUT --data '{"revision":1,"reportVersions":[],"text":"Unzulässig"}' "$base_url/api/incidents/$incident_id/consolidation")" = 403
 
-# Native Besatzungslisten werden unabhängig von der Einfügereihenfolge stabil nach Mitglieds-ID sortiert ausgegeben.
+# Szenario: Sortierung der Besatzung
+# Gegeben: Ein Bericht mit nicht nach Mitglieds-ID eingefügten Besatzungsdaten.
+# Wenn: Die API gibt die Besatzungsliste aus.
+# Dann: Native Besatzungslisten werden unabhängig von der Einfügereihenfolge stabil nach Mitglieds-ID sortiert ausgegeben.
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="INSERT INTO members(id,organization_id,divera_id,name) VALUES(101,1,'test-101','Person 101'),(102,1,'test-102','Person 102'); INSERT INTO member_units(member_id,unit_id) VALUES(101,1),(102,1); INSERT INTO report_crew(report_id,member_id,member_name) VALUES($report_id_int,102,'Person 102'),($report_id_int,101,'Person 101')"
 curl --insecure --silent --fail --cookie "$session_cookie=$force_token" "$base_url/api/incidents/$incident_id/reports" |
   php -r '$reports=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); $crew=$reports[0]["crew"]; assert(array_column($crew,"memberId")===[101,102]);'
 
-# Auch aus umgekehrt eingesendeter Besatzung entstehen stabile Personal- und Fahrzeugzusammenfassungen.
+# Szenario: Sortierung der Zusammenfassungen
+# Gegeben: Besatzungsdaten in umgekehrter Eingabereihenfolge.
+# Wenn: Der Bericht wird gespeichert und erneut abgerufen.
+# Dann: Auch aus umgekehrt eingesendeter Besatzung entstehen stabile Personal- und Fahrzeugzusammenfassungen.
 reverse_crew="${report_payload/\"crew\":[]/\"crew\":[{\"memberId\":102},{\"memberId\":\"101\"}]}"
 curl --insecure --silent --fail --cookie "$session_cookie=$force_token" --header 'Content-Type: application/json' \
   --request PUT --data "$(report_data "$reverse_crew")" "$base_url/api/reports/$report_id" >/dev/null
 curl --insecure --silent --fail --cookie "$session_cookie=$force_token" "$base_url/api/incidents/$incident_id/reports" |
   php -r '$report=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR)[0]; assert($report["personnel"]==="Person 101, Person 102"); assert($report["vehicles"]===""); assert(array_column($report["crew"],"memberId")===[101,102]);'
 
-# Laufende Nummern sind pro Einheit und Kalenderjahr eindeutig und erhalten eine eigene fachliche 409-Meldung.
+# Szenario: Eindeutige laufende Nummer
+# Gegeben: Eine laufende Nummer ist für Einheit und Kalenderjahr bereits belegt.
+# Wenn: Ein weiterer Bericht verwendet dieselbe Nummer in diesem Geltungsbereich.
+# Dann: Laufende Nummern sind pro Einheit und Kalenderjahr eindeutig und erhalten eine eigene fachliche 409-Meldung.
 duplicate_incident_id=$(curl --insecure --silent --fail \
   --cookie "$session_cookie=$session_token" \
   --header 'Content-Type: application/json' \
@@ -1594,12 +1888,18 @@ test "$(curl --insecure --silent --write-out '|%{http_code}' \
   --data "$report_payload" \
   "$base_url/api/incidents/$duplicate_incident_id/reports")" = '{"error":"Diese laufende Nummer wird in dieser Einheit und diesem Kalenderjahr bereits verwendet"}|409'
 
-# Pro alarmierter Einheit gibt es genau einen Bericht; dieser Konflikt wird nicht als Nummernkonflikt ausgegeben.
+# Szenario: Ein Bericht pro alarmierter Einheit
+# Gegeben: Für die alarmierte Einheit existiert bereits ein Bericht.
+# Wenn: Eine weitere Anlage verwendet dieselbe Einsatzeinheit.
+# Dann: Pro alarmierter Einheit gibt es genau einen Bericht; dieser Konflikt wird nicht als Nummernkonflikt ausgegeben.
 test "$(curl --insecure --silent --write-out '|%{http_code}' --cookie "$session_cookie=$force_token" \
   --header 'Content-Type: application/json' --data "$report_payload" \
   "$base_url/api/incidents/$incident_id/reports")" = '{"error":"Für diese Einheit existiert bereits ein Einsatzbericht"}|409'
 
-# Eine späte Besatzungsvalidierung bei der Neuanlage rollt auch den zuvor eingefügten Bericht und alle Revisionen zurück.
+# Szenario: Rollback bei später Besatzungsvalidierung
+# Gegeben: Die Neuanlage enthält erst spät erkennbare ungültige Besatzungsdaten.
+# Wenn: Die Anlage erreicht die Besatzungsvalidierung.
+# Dann: Eine späte Besatzungsvalidierung bei der Neuanlage rollt auch den zuvor eingefügten Bericht und alle Revisionen zurück.
 before_invalid_creation=$(curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base_url/api/incidents")
 invalid_creation="${base_report_payload/69\/2026/97\/2026}"
 invalid_creation="${invalid_creation/\"crew\":[]/\"crew\":[{\"memberId\":true}]}"
@@ -1609,28 +1909,40 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' -
 test "$(curl --insecure --silent --fail --cookie "$session_cookie=$force_token" "$base_url/api/incidents/$duplicate_incident_id/reports")" = '[]'
 test "$(curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base_url/api/incidents")" = "$before_invalid_creation"
 
-# Berichte mit nicht chronologischen Einsatzzeiten werden abgelehnt.
+# Szenario: Reihenfolge der Einsatzzeiten
+# Gegeben: Die Zeitangaben eines Berichts widersprechen ihrer fachlichen Reihenfolge.
+# Wenn: Der Bericht wird angelegt.
+# Dann: Berichte mit nicht chronologischen Einsatzzeiten werden abgelehnt.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --header 'Content-Type: application/json' \
   --cookie "$session_cookie=$force_token" \
   --data '{"unitId":1,"runningNumber":"98/2026","damagedParty":{},"damagingParty":{},"incidentCommand":{},"narrative":"Test","departedAt":"2026-08-22T19:30:00.000Z","arrivedAt":"2026-08-22T18:30:00.000Z","endedAt":"2026-08-22T20:00:00.000Z","incidentType":"Technische Hilfe","classification":{"site":[],"cause":[],"technical":[]},"crew":[]}' \
   "$base_url/api/incidents/$duplicate_incident_id/reports")" = 400
 
-# Nur der Autor kann seinen Entwurf bearbeiten; die Übergabe ist einmalig und Rückgaben benötigen einen Kommentar.
+# Szenario: Bearbeitungs- und Übergaberechte
+# Gegeben: Ein Entwurf gehört einer bestimmten Führungskraft.
+# Wenn: Andere Bearbeiter oder unzulässige Übergaben und Rückgaben werden versucht.
+# Dann: Nur der Autor kann seinen Entwurf bearbeiten; die Übergabe ist einmalig und Rückgaben benötigen einen Kommentar.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$session_token" \
   --header 'Content-Type: application/json' \
   --request PUT \
   --data "${report_payload/Ursprünglich/Manipuliert}" \
   "$base_url/api/reports/$report_id")" = 403
-# Der Autor kann den Entwurf mit seiner geladenen Revision bearbeiten.
+# Szenario: Eigener Entwurf mit geladener Revision
+# Gegeben: Der Autor hat seinen Entwurf samt Revision geladen.
+# Wenn: Er speichert eine Änderung.
+# Dann: Der Autor kann den Entwurf mit seiner geladenen Revision bearbeiten.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$force_token" \
   --header 'Content-Type: application/json' \
   --request PUT \
   --data "$(report_data "${report_payload/Ursprünglich/Manipuliert}")" \
   "$base_url/api/reports/$report_id")" = 200
-# Die erste Übergabe verwendet die nach dem Speichern neu geladene Revision.
+# Szenario: Erste Übergabe nach dem Speichern
+# Gegeben: Der Autor hat den Entwurf geändert.
+# Wenn: Er lädt die neue Revision und übergibt den Bericht.
+# Dann: Die erste Übergabe verwendet die nach dem Speichern neu geladene Revision.
 stale_author_submit=$(report_data '{}')
 stale_author_edit=$(report_data "${report_payload/Ursprünglich/Veralteter Autorenstand}")
 curl --insecure --silent --fail \
@@ -1638,30 +1950,45 @@ curl --insecure --silent --fail \
   --header 'Content-Type: application/json' \
   --request POST --data "$stale_author_submit" \
   "$base_url/api/reports/$report_id/submit-to-unit" >/dev/null
-# Ein bereits geöffneter Autoreneditor erhält auch nach einer Übergabe einen Konflikt statt den Prüfstand zu überschreiben.
+# Szenario: Offener Editor nach der Übergabe
+# Gegeben: Ein zweiter Editor hält den Entwurf vor der Übergabe geöffnet.
+# Wenn: Er versucht danach, die alte Fassung zu speichern.
+# Dann: Ein bereits geöffneter Autoreneditor erhält auch nach einer Übergabe einen Konflikt statt den Prüfstand zu überschreiben.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$force_token" \
   --header 'Content-Type: application/json' --request PUT --data "$stale_author_edit" "$base_url/api/reports/$report_id")" = 409
 test "$(incident_status "$force_token" "$incident_id")" = submitted
 test "$(incident_status "$other_force_token" "$incident_id")" = report_exists
 test "$(incident_status "$leader_token" "$incident_id")" = review_required
 assert_pdf "$leader_token" "/api/reports/$report_id/pdf" 'Einzelbericht|Einheitsleitung Eins|Rolle: Einheitsführung|Manipuliert'
-# Auch mit aktueller Revision ist die wiederholte Übergabe im falschen Status ein Konflikt.
+# Szenario: Doppelte Übergabe
+# Gegeben: Der Bericht wurde bereits an die Einheitsführung übergeben.
+# Wenn: Die Führungskraft versucht die Übergabe erneut mit der aktuellen Revision.
+# Dann: Auch mit aktueller Revision ist die wiederholte Übergabe im falschen Status ein Konflikt.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$force_token" \
   --header 'Content-Type: application/json' \
   --request POST --data "$(report_data '{}')" \
   "$base_url/api/reports/$report_id/submit-to-unit")" = 409
-# Eine gültige Revision ersetzt nicht den Pflichtkommentar bei einer Rückgabe.
+# Szenario: Pflichtkommentar bei Rückgabe
+# Gegeben: Die Einheitsführung hat einen Prüfbericht mit aktueller Revision geladen.
+# Wenn: Sie versucht eine Rückgabe ohne Kommentar.
+# Dann: Eine gültige Revision ersetzt nicht den Pflichtkommentar bei einer Rückgabe.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$leader_token" \
   --header 'Content-Type: application/json' \
   --request POST --data "$(report_data '{}')" \
   "$base_url/api/reports/$report_id/return-to-author")" = 400
 
-# Die Rückgabe verlangt eine weiterhin bestehende Autorenzuordnung und bleibt in der Historie sichtbar.
+# Szenario: Rückgabe an einen zugeordneten Autor
+# Gegeben: Ein Bericht ist in Prüfung und die Autorenzuordnung kann entfallen.
+# Wenn: Die Einheitsführung gibt den Bericht vor bzw. nach Wiederherstellung der Zuordnung zurück.
+# Dann: Die Rückgabe verlangt eine weiterhin bestehende Autorenzuordnung und bleibt in der Historie sichtbar.
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="DELETE uu FROM user_units uu JOIN users u ON u.id=uu.user_id WHERE u.email='fuehrungskraft@example.test' AND uu.unit_id=1"
-# Die Einheitsführung kann trotz aktueller Revision nicht an einen nicht mehr zugeordneten Autor zurückgeben.
+# Szenario: Rückgabe ohne Autorenzuordnung
+# Gegeben: Der Autor gehört nicht mehr zur Berichtseinheit.
+# Wenn: Die Einheitsführung versucht mit aktueller Revision, den Bericht an ihn zurückzugeben.
+# Dann: Die Einheitsführung kann trotz aktueller Revision nicht an einen nicht mehr zugeordneten Autor zurückgeben.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$leader_token" \
   --header 'Content-Type: application/json' \
@@ -1669,7 +1996,10 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   "$base_url/api/reports/$report_id/return-to-author")" = 409
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="INSERT INTO user_units(user_id,unit_id) SELECT id,1 FROM users WHERE email='fuehrungskraft@example.test'"
-# Nach Wiederherstellung der Zuordnung gelingt die Rückgabe mit aktueller Revision.
+# Szenario: Wiederhergestellte Autorenzuordnung
+# Gegeben: Der ursprüngliche Autor gehört der Berichtseinheit wieder an.
+# Wenn: Die Einheitsführung gibt den Bericht mit aktueller Revision zurück.
+# Dann: Nach Wiederherstellung der Zuordnung gelingt die Rückgabe mit aktueller Revision.
 stale_author_return=$(report_data '{"comment":"Bitte ergänzen"}')
 curl --insecure --silent --fail \
   --cookie "$session_cookie=$leader_token" \
@@ -1678,25 +2008,40 @@ curl --insecure --silent --fail \
   "$base_url/api/reports/$report_id/return-to-author" >/dev/null
 curl --insecure --silent --fail --cookie "$session_cookie=$leader_token" "$base_url/api/incidents/$incident_id/reports" |
   php -r '$reports=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); assert($reports[0]["status"]==="author_draft"); assert($reports[0]["editable"]===false); assert(end($reports[0]["history"])["comment"]==="Bitte ergänzen");'
-# Nach author_draft → unit_review → author_draft scheitert die alte Übergabe trotz identischem Status.
+# Szenario: Alte Übergabe nach Rückkehr in den Entwurf
+# Gegeben: Ein übergebener Bericht wurde an den Autor zurückgegeben.
+# Wenn: Die Führungskraft sendet die vor der ersten Übergabe geladene Revision erneut.
+# Dann: Nach author_draft → unit_review → author_draft scheitert die alte Übergabe trotz identischem Status.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$force_token" \
   --header 'Content-Type: application/json' --request POST --data "$stale_author_submit" "$base_url/api/reports/$report_id/submit-to-unit")" = 409
-# Der Autor reicht die zurückgegebene neue Revision erneut ein.
+# Szenario: Erneute Einreichung
+# Gegeben: Der Bericht liegt in der neuen Entwurfsrevision vor.
+# Wenn: Der Autor verwendet diese Revision bei der Einreichung.
+# Dann: Der Autor reicht die zurückgegebene neue Revision erneut ein.
 curl --insecure --silent --fail \
   --cookie "$session_cookie=$force_token" --header 'Content-Type: application/json' --request POST --data "$(report_data '{}')" \
   "$base_url/api/reports/$report_id/submit-to-unit" >/dev/null
-# Die alte Rückgabe an den Autor bleibt nach der erneuten Einreichung gesperrt; ohne Revision geht es ebenfalls nicht.
+# Szenario: Veraltete oder fehlende Rückgaberevision
+# Gegeben: Der Autor hat den Bericht erneut eingereicht.
+# Wenn: Eine Rückgabe nutzt die alte oder keine Revision.
+# Dann: Die alte Rückgabe an den Autor bleibt nach der erneuten Einreichung gesperrt; ohne Revision geht es ebenfalls nicht.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$leader_token" \
   --header 'Content-Type: application/json' --request POST --data "$stale_author_return" "$base_url/api/reports/$report_id/return-to-author")" = 409
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$leader_token" \
   --header 'Content-Type: application/json' --request POST --data '{}' "$base_url/api/reports/$report_id/submit-to-command")" = 400
-# Die Einheitsführung übergibt genau den geladenen Berichtsstand an die Wehrführung.
+# Szenario: Übergabe an die Wehrführung
+# Gegeben: Der Einheitsführung liegt ein geladener Prüfstand vor.
+# Wenn: Sie sendet diesen Stand zur Wehrführung.
+# Dann: Die Einheitsführung übergibt genau den geladenen Berichtsstand an die Wehrführung.
 stale_command_submit=$(report_data '{}')
 curl --insecure --silent --fail \
   --cookie "$session_cookie=$leader_token" --header 'Content-Type: application/json' --request POST --data "$stale_command_submit" \
   "$base_url/api/reports/$report_id/submit-to-command" >/dev/null
 
-# In der Wehrführungsprüfung ist der Bericht für frühere Prüfstufen unveränderlich und nur noch lesbar.
+# Szenario: Nur-Lese-Zugriff in der Wehrführungsprüfung
+# Gegeben: Ein Bericht liegt der Wehrführung vor.
+# Wenn: Frühere Prüfstufen lesen oder bearbeiten ihn.
+# Dann: In der Wehrführungsprüfung ist der Bericht für frühere Prüfstufen unveränderlich und nur noch lesbar.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$leader_token" \
   --header 'Content-Type: application/json' \
@@ -1710,7 +2055,10 @@ assert_pdf "$session_token" "/api/reports/$report_id/pdf" 'Einzelbericht|Admin|R
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$force_token" "$base_url/api/incidents/$incident_id/consolidation/pdf")" = 403
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$session_token" "$base_url/api/incidents/$incident_id/consolidation/pdf")" = 409
 
-# Die Wehrführung kann erst nach Berichten aller alarmierten Einheiten konsolidieren und den Gesamtbericht exportieren.
+# Szenario: Konsolidierung erst mit allen Berichten
+# Gegeben: Der Einsatz hat mehrere alarmierte Einheiten.
+# Wenn: Die Wehrführung prüft Konsolidierung und Export vor und nach den erforderlichen Übergaben.
+# Dann: Die Wehrführung kann erst nach Berichten aller alarmierten Einheiten konsolidieren und den Gesamtbericht exportieren.
 second_report_payload="${base_report_payload/\"unitId\":1/\"unitId\":$second_unit_id}"
 curl --insecure --silent --fail \
   --cookie "$session_cookie=$session_token" --header 'Content-Type: application/json' \
@@ -1718,23 +2066,35 @@ curl --insecure --silent --fail \
   "$base_url/api/incidents/$incident_id/reports" >/dev/null
 curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base_url/api/incidents" |
   INCIDENT_ID="$incident_id" php -r '$items=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); $incident=array_values(array_filter($items,fn($item)=>$item["id"]===(int)getenv("INCIDENT_ID")))[0]; assert($incident["reportStatus"]["key"]==="ready");'
-# Zwei Wehrführungseditoren dürfen einen neueren Gesamttext nicht mit derselben geladenen Revision überschreiben.
+# Szenario: Konkurrierende Gesamtberichte
+# Gegeben: Zwei Wehrführungseditoren haben denselben Gesamtstand geladen.
+# Wenn: Beide versuchen, unterschiedliche Gesamttexte zu speichern.
+# Dann: Zwei Wehrführungseditoren dürfen einen neueren Gesamttext nicht mit derselben geladenen Revision überschreiben.
 stale_consolidation=$(consolidation_data 'Veralteter Gesamttext')
 curl --insecure --silent --fail \
   --cookie "$session_cookie=$session_token" --header 'Content-Type: application/json' --request PUT \
   --data "$(consolidation_data 'Konsolidiert: Nicht freigegebene Angaben der anderen Einheit')" "$base_url/api/incidents/$incident_id/consolidation" >/dev/null
 saved_consolidation=$(curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base_url/api/incidents")
-# Derselbe Konflikthinweis passt auch zu einer veralteten Einsatz-/Gesamtstandsrevision und erhält HTTP 409.
+# Szenario: Veraltete Gesamtstandsrevision
+# Gegeben: Ein Gesamtstands-Editor hat eine alte Einsatzrevision.
+# Wenn: Die Wehrführung speichert damit.
+# Dann: Derselbe Konflikthinweis passt auch zu einer veralteten Einsatz-/Gesamtstandsrevision und erhält HTTP 409.
 test "$(curl --insecure --silent --write-out '|%{http_code}' --cookie "$session_cookie=$session_token" \
   --header 'Content-Type: application/json' --request PUT --data "$stale_consolidation" "$base_url/api/incidents/$incident_id/consolidation")" = '{"error":"Der geladene Stand wurde inzwischen geändert."}|409'
 test "$(curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base_url/api/incidents")" = "$saved_consolidation"
-# Die Quellenrevisionen sind zusätzlich zur Gesamtstandsrevision verpflichtend.
+# Szenario: Pflichtrevisionen der Quellen
+# Gegeben: Die geladene Gesamtstandsrevision ist gültig.
+# Wenn: Die Wehrführung speichert ohne die Revisionen der Quellberichte.
+# Dann: Die Quellenrevisionen sind zusätzlich zur Gesamtstandsrevision verpflichtend.
 missing_sources=$(consolidation_data 'Ohne Quellen' | php -r '$data=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); unset($data["reportVersions"]); echo json_encode($data,JSON_THROW_ON_ERROR);')
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$session_token" \
   --header 'Content-Type: application/json' --request PUT --data "$missing_sources" "$base_url/api/incidents/$incident_id/consolidation")" = 400
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$session_token" \
   --header 'Content-Type: application/json' --request PUT --data '{"text":"Ohne Revision"}' "$base_url/api/incidents/$incident_id/consolidation")" = 400
-# Revisionsquellen müssen eine Liste von Objekten mit gültigen IDs und ganzzahligen Revisionen sein; ungültige Formen verändern den Gesamtstand nicht.
+# Szenario: Format der Revisionsquellen
+# Gegeben: Ein Gesamtbericht mit gültig geladener Einsatzrevision.
+# Wenn: Quellen werden mit falschen Listen-, Objekt-, ID- oder Revisionstypen übermittelt.
+# Dann: Revisionsquellen müssen eine Liste von Objekten mit gültigen IDs und ganzzahligen Revisionen sein; ungültige Formen verändern den Gesamtstand nicht.
 for invalid_sources in '{}' '"[]"' '[[]]' '[{"id":true,"revision":1}]' '[{"id":1.0,"revision":1}]' \
   '[{"id":"1x","revision":1}]' '[{"id":9223372036854775808,"revision":1}]' '[{"id":1,"revision":true}]' \
   '[{"id":1,"revision":1},{"id":"1","revision":1}]'; do
@@ -1753,10 +2113,16 @@ curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base
   INCIDENT_ID="$incident_id" php -r '$items=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); $incident=array_values(array_filter($items,fn($item)=>$item["id"]===(int)getenv("INCIDENT_ID")))[0]; assert($incident["reportStatus"]["key"]==="completed");'
 assert_pdf "$session_token" "/api/incidents/$incident_id/consolidation/pdf" 'Abgeschlossener Gesamtbericht|Konsolidiert|Admin|Rolle: Wehrführung|Manipuliert|24.08.2026 11:00 Uhr'
 
-# Ein abgeschlossener Mehr-Einheiten-Gesamttext bleibt für Führungskraft und Einheitsführung unsichtbar.
+# Szenario: Sichtbarkeit des Gesamttexts
+# Gegeben: Es gibt einen abgeschlossenen Mehr-Einheiten-Gesamtbericht.
+# Wenn: Die Rollen rufen den Einsatz ab.
+# Dann: Ein abgeschlossener Mehr-Einheiten-Gesamttext bleibt für Führungskraft und Einheitsführung unsichtbar.
 assert_consolidated_visibility "$incident_id"
 
-# Übungsänderungen erhöhen nur die Einsatzrevision; ein offenes Formular darf seine Quellberichte und den Gesamttext behalten.
+# Szenario: Übungskennzeichnung bei offenem Gesamtbericht
+# Gegeben: Ein Editor hat Gesamttext und Quellrevisionen geladen.
+# Wenn: Der Einsatz wird als Übung gekennzeichnet.
+# Dann: Übungsänderungen erhöhen nur die Einsatzrevision; ein offenes Formular darf seine Quellberichte und den Gesamttext behalten.
 exercise_form_state=$(consolidation_data 'Ungespeicherter Formulartext')
 exercise_form_revision=$(printf '%s' "$exercise_form_state" | php -r 'echo json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR)["revision"];')
 exercise_form_reports=$(curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base_url/api/incidents/$incident_id/reports")
@@ -1778,13 +2144,19 @@ consolidation_data 'Ungespeicherter Formulartext' | BEFORE="$exercise_form_state
 test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" --user="$DB_USER" --batch --skip-column-names \
   einsatzberichte --execute="SELECT consolidated_at='2026-08-24 09:00:00' AND consolidated_text LIKE 'Konsolidiert:%' FROM incidents WHERE id=$incident_id")" = 1
 
-# Eine Rückgabe durch die Wehrführung invalidiert die Konsolidierung bis zur erneuten Übergabe.
+# Szenario: Rückgabe hebt Abschluss auf
+# Gegeben: Die Wehrführung hat den Gesamtbericht abgeschlossen.
+# Wenn: Sie gibt einen Einheitsbericht zurück.
+# Dann: Eine Rückgabe durch die Wehrführung invalidiert die Konsolidierung bis zur erneuten Übergabe.
 stale_command_return=$(report_data '{"comment":"Bitte durch die Einheit prüfen"}')
 before_return_consolidation=$(consolidation_data 'Veraltete Quellen')
 curl --insecure --silent --fail \
   --cookie "$session_cookie=$session_token" --header 'Content-Type: application/json' --request POST \
   --data "$stale_command_return" "$base_url/api/reports/$report_id/return-to-unit" >/dev/null
-# Nach unit_review → wehr_review → unit_review ist die alte Übergabe ohne jede Mutation ein Konflikt.
+# Szenario: Alte Übergabe nach Rückkehr zur Einheitsführung
+# Gegeben: Ein Bericht war bereits bei der Wehrführung und ist wieder bei der Einheit.
+# Wenn: Die Einheitsführung nutzt die vor der ersten Übergabe geladene Revision.
+# Dann: Nach unit_review → wehr_review → unit_review ist die alte Übergabe ohne jede Mutation ein Konflikt.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$leader_token" \
   --header 'Content-Type: application/json' --request POST --data "$stale_command_submit" "$base_url/api/reports/$report_id/submit-to-command")" = 409
 curl --insecure --silent --fail --cookie "$session_cookie=$session_token" "$base_url/api/incidents" |
@@ -1793,25 +2165,43 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' -
 test "$(incident_status "$leader_token" "$incident_id")" = review_required
 test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" --batch --skip-column-names \
   einsatzberichte --execute="SELECT CONCAT(status,'|',consolidated_at IS NULL,'|',(SELECT COUNT(*) FROM report_transitions WHERE report_id=$report_id_int)) FROM reports JOIN incidents ON incidents.id=reports.incident_id WHERE reports.id=$report_id_int")" = 'unit_review|1|6'
-# Auch der nach einer Rückgabe zurückbehaltene Gesamttext ist ausschließlich für die Wehrführung sichtbar.
+# Szenario: Sichtbarkeit des zurückbehaltenen Gesamttexts
+# Gegeben: Die Rückgabe hat den Abschluss aufgehoben, aber den Text behalten.
+# Wenn: Die Rollen rufen den Einsatz erneut ab.
+# Dann: Auch der nach einer Rückgabe zurückbehaltene Gesamttext ist ausschließlich für die Wehrführung sichtbar.
 assert_consolidated_visibility "$incident_id"
 
-# Solange der zurückgegebene Bericht noch nicht erneut freigegeben wurde, bleibt die Konsolidierung gesperrt.
+# Szenario: Keine Konsolidierung während der Rückgabe
+# Gegeben: Ein Einheitsbericht liegt nach der Rückgabe noch nicht wieder bei der Wehrführung.
+# Wenn: Die Wehrführung versucht zu konsolidieren.
+# Dann: Solange der zurückgegebene Bericht noch nicht erneut freigegeben wurde, bleibt die Konsolidierung gesperrt.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$session_token" --header 'Content-Type: application/json' --request PUT \
   --data "$(consolidation_data 'Zu früh')" "$base_url/api/incidents/$incident_id/consolidation")" = 409
-# Die Einheitsführung überarbeitet die zurückgegebene Quelle; ein alter Gesamtstand darf diese Änderung nicht übergehen.
+# Szenario: Alte Gesamtstände nach Änderung eines Quellberichts
+# Gegeben: Der Gesamtstand wurde vor Überarbeitung einer zurückgegebenen Quelle geladen.
+# Wenn: Die Einheitsführung speichert die Überarbeitung.
+# Dann: Die Einheitsführung überarbeitet die zurückgegebene Quelle; ein alter Gesamtstand darf diese Änderung nicht übergehen.
 curl --insecure --silent --fail --cookie "$session_cookie=$leader_token" --header 'Content-Type: application/json' --request PUT \
   --data "$(report_data "${report_payload/Ursprünglich/Manipuliert – neue Quellenfassung}" "$leader_token")" "$base_url/api/reports/$report_id" >/dev/null
-# Erst die aktuelle Berichtsrevision darf wieder an die Wehrführung übergeben werden.
+# Szenario: Aktuelle Übergabe nach Überarbeitung
+# Gegeben: Die Einheitsführung hat die zurückgegebene Quelle geändert.
+# Wenn: Sie übergibt mit einer alten beziehungsweise der aktuellen Revision.
+# Dann: Erst die aktuelle Berichtsrevision darf wieder an die Wehrführung übergeben werden.
 curl --insecure --silent --fail \
   --cookie "$session_cookie=$leader_token" --header 'Content-Type: application/json' --request POST --data "$(report_data '{}')" \
   "$base_url/api/reports/$report_id/submit-to-command" >/dev/null
 
-# Auch die alte Wehrführungsrückgabe scheitert nach einem vollständigen ABA-Zyklus.
+# Szenario: Veraltete Wehrführungsrückgabe
+# Gegeben: Ein Bericht ist nach Rückgabe und erneuter Übergabe wieder bei der Wehrführung.
+# Wenn: Die Wehrführung wiederholt die frühere Rückgabe mit der alten Revision.
+# Dann: Auch die alte Wehrführungsrückgabe scheitert nach einem vollständigen ABA-Zyklus.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$session_token" \
   --header 'Content-Type: application/json' --request POST --data "$stale_command_return" "$base_url/api/reports/$report_id/return-to-unit")" = 409
-# Weder alte Gesamtstände noch alte Quellen mit einer nachgeladenen Gesamtstandsrevision dürfen konsolidieren.
+# Szenario: Veraltete Gesamtstände und Quellen
+# Gegeben: Quellberichte oder Gesamtstand wurden seit dem Laden verändert.
+# Wenn: Die Wehrführung kombiniert gespeicherte und neu geladene Revisionen bei der Konsolidierung.
+# Dann: Weder alte Gesamtstände noch alte Quellen mit einer nachgeladenen Gesamtstandsrevision dürfen konsolidieren.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$session_token" \
   --header 'Content-Type: application/json' --request PUT --data "$before_return_consolidation" "$base_url/api/incidents/$incident_id/consolidation")" = 409
 mixed_consolidation=$(consolidation_data 'Veraltete Quellen' | OLD="$before_return_consolidation" php -r '
@@ -1824,14 +2214,20 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' -
   --header 'Content-Type: application/json' --request PUT --data "$mixed_consolidation" "$base_url/api/incidents/$incident_id/consolidation")" = 409
 assert_consolidated_visibility "$incident_id"
 
-# Frühere Prüfstufen behalten nach Rückgabe und erneuter Übergabe ihre Leserechte.
+# Szenario: Leserechte früherer Prüfstufen
+# Gegeben: Ein Bericht wurde zurückgegeben und erneut übergeben.
+# Wenn: Frühere Prüfstufen rufen ihn erneut ab.
+# Dann: Frühere Prüfstufen behalten nach Rückgabe und erneuter Übergabe ihre Leserechte.
 for previous_reviewer_token in "$force_token" "$leader_token"; do
   curl --insecure --silent --fail \
     --cookie "$session_cookie=$previous_reviewer_token" "$base_url/api/incidents/$incident_id/reports" |
     php -r '$reports=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); assert(count($reports)===1); assert($reports[0]["status"]==="wehr_review"); assert($reports[0]["editable"]===false); assert(count($reports[0]["history"])===7);'
 done
 
-# Workflow-Benachrichtigungen erreichen dedupliziert die zuständigen Einheits- und Wehrführungen.
+# Szenario: Empfängerkreis für Workflow-Mails
+# Gegeben: Zuständige und nicht zuständige Empfänger sind hinterlegt.
+# Wenn: Einsatz- und Berichtsaktionen lösen Benachrichtigungen aus.
+# Dann: Workflow-Benachrichtigungen erreichen dedupliziert die zuständigen Einheits- und Wehrführungen.
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="INSERT INTO users(organization_id,unit_id,name,email,password_hash,role) SELECT organization_id,$second_unit_id,'Einheitsleitung Zwei','leitung2@example.test',password_hash,'einheitsleitung' FROM users WHERE email='admin@example.test';
     SET @leader_two_id=LAST_INSERT_ID(); INSERT INTO user_units(user_id,unit_id) VALUES(@leader_two_id,$second_unit_id)"
@@ -1854,19 +2250,28 @@ notification_report_response=$(curl --insecure --silent --fail \
   --data "$notification_report_payload" \
   "$base_url/api/incidents/$notification_incident_id/reports")
 notification_report_id=$(printf '%s' "$notification_report_response" | php -r '$data=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); echo $data["id"];')
-# Benachrichtigungen werden erst nach einer erfolgreichen revisionierten Übergabe versendet.
+# Szenario: Benachrichtigung erst nach erfolgreicher Übergabe
+# Gegeben: Ein Bericht steht zur ersten Übergabe bereit.
+# Wenn: Die Führungskraft versucht die Übergabe mit veralteter und mit gültiger Revision.
+# Dann: Benachrichtigungen werden erst nach einer erfolgreichen revisionierten Übergabe versendet.
 notification_submit_response=$(curl --insecure --silent --fail \
   --cookie "$session_cookie=$force_token" \
   --header 'Content-Type: application/json' \
   --request POST --data "$(report_data '{}' "$force_token" "$notification_incident_id" "$notification_report_id")" \
   "$base_url/api/reports/$notification_report_id/submit-to-unit")
-# Auch die Wehrführungsübergabe verwendet die aktuelle Revision.
+# Szenario: Revision bei Übergabe an die Wehrführung
+# Gegeben: Die Einheitsführung hat den aktuellen Berichtsstand geladen.
+# Wenn: Sie übergibt den Stand an die Wehrführung.
+# Dann: Auch die Wehrführungsübergabe verwendet die aktuelle Revision.
 notification_command_response=$(curl --insecure --silent --fail \
   --cookie "$session_cookie=$leader_token" \
   --header 'Content-Type: application/json' \
   --request POST --data "$(report_data '{}' "$force_token" "$notification_incident_id" "$notification_report_id")" \
   "$base_url/api/reports/$notification_report_id/submit-to-command")
-# Eine kommentierte Rückgabe mit aktueller Revision benachrichtigt die zuständige Einheitsführung.
+# Szenario: Benachrichtigung bei kommentierter Rückgabe
+# Gegeben: Ein aktueller Prüfbericht liegt der Wehrführung vor.
+# Wenn: Sie gibt ihn mit Kommentar an die Einheitsführung zurück.
+# Dann: Eine kommentierte Rückgabe mit aktueller Revision benachrichtigt die zuständige Einheitsführung.
 notification_return_response=$(curl --insecure --silent --fail \
   --cookie "$session_cookie=$session_token" \
   --header 'Content-Type: application/json' \
@@ -1893,7 +2298,10 @@ if [[ -z "${TEST_BASE_URL:-}" ]]; then
   grep --quiet 'Kommentar: Rückfrage' notification-messages.log
   test "$(grep --count "Link: $APP_URL/?incident=$notification_incident_id" notification-messages.log)" = 5
 
-  # Einheitsführungen lösen beim Erstellen noch keine Benachrichtigung aus.
+  # Szenario: Keine Benachrichtigung bei Anlage durch die Einheitsführung
+  # Gegeben: Die Einheitsführung darf einen ersten Bericht selbst anlegen.
+  # Wenn: Sie legt ihn an, ohne ihn zu übergeben.
+  # Dann: Einheitsführungen lösen beim Erstellen noch keine Benachrichtigung aus.
   quiet_incident_id=$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" --batch --skip-column-names \
     einsatzberichte --execute="INSERT INTO incidents(organization_id,title,started_at,address,message,remark,patient,caller,consolidated_text) VALUES(1,'Stiller Test','2026-08-22T18:00:00.000Z','','','','','',''); SET @incident_id=LAST_INSERT_ID(); INSERT INTO incident_units(incident_id,unit_id,vehicles) VALUES(@incident_id,1,'[]'); SELECT @incident_id")
   quiet_report_response=$(curl --insecure --silent --fail \
@@ -1905,7 +2313,10 @@ if [[ -z "${TEST_BASE_URL:-}" ]]; then
   test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" --batch --skip-column-names \
     einsatzberichte --execute="SELECT status FROM reports WHERE id=$quiet_report_id")" = unit_review
 
-  # Ein Versandfehler wird sichtbar gemeldet, ohne den bereits gespeicherten Einsatz zurückzurollen.
+  # Szenario: Versandfehler nach erfolgreichem Speichern
+  # Gegeben: Der Versand ist gestört.
+  # Wenn: Ein Einsatz wird angelegt und die Benachrichtigung schlägt fehl.
+  # Dann: Ein Versandfehler wird sichtbar gemeldet, ohne den bereits gespeicherten Einsatz zurückzurollen.
   failed_notification_response=$(curl --insecure --silent --fail \
     --cookie "$session_cookie=$session_token" \
     --header 'Content-Type: application/json' \
@@ -1916,12 +2327,14 @@ if [[ -z "${TEST_BASE_URL:-}" ]]; then
     einsatzberichte --execute="SELECT COUNT(*) FROM incidents WHERE id=$failed_notification_id AND title='Gespeichert trotz Mailfehler'")" = 1
 fi
 
-# DIVERA-Discovery und Einzelimport stehen Führungskräften offen, Konfiguration und Stammdatensynchronisation nicht.
 curl --insecure --silent --fail \
   --cookie "$session_cookie=$session_token" --header 'Content-Type: application/json' --request PUT \
   --data '{"accessKey":"test"}' "$base_url/api/units/1/divera" >/dev/null
 
-# Fremde Alarmfahrzeuge werden nur aus einem eindeutigen Fahrzeugstamm derselben Wehr ergänzt.
+# Szenario: Fremde Alarmfahrzeuge auflösen
+# Gegeben: Fremde Fahrzeuge und Fahrzeugstämme derselben Wehr sind vorhanden.
+# Wenn: Ein DIVERA-Alarm wird abgefragt.
+# Dann: Fremde Alarmfahrzeuge werden nur aus einem eindeutigen Fahrzeugstamm derselben Wehr ergänzt.
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="INSERT INTO vehicles(unit_id,divera_id,name,shortname,fullname) VALUES
     ($second_unit_id,'external-1','LF Nachbareinheit','LF','Löschgruppenfahrzeug'),
@@ -1929,7 +2342,10 @@ MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=ut
 curl --insecure --silent --fail --cookie "$session_cookie=$force_token" "$base_url/api/units/1/divera" |
   php -r '$data=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); assert(count($data["alarms"])===2); assert(count($data["vehicles"])===2); $vehicles=array_column($data["alarms"][0]["vehicles"],null,"id"); assert($vehicles["external-1"]===["id"=>"external-1","name"=>"LF Nachbareinheit","shortname"=>"LF","fullname"=>"Löschgruppenfahrzeug","own"=>false]);'
 
-# HTTP-Fehler der DIVERA-Quelle nennen den konkreten Statuscode, ohne den Access-Key offenzulegen.
+# Szenario: Fehler der DIVERA-Quelle
+# Gegeben: Die Testquelle antwortet mit HTTP-Fehlern.
+# Wenn: Die Anwendung fragt DIVERA mit einem hinterlegten Schlüssel ab.
+# Dann: HTTP-Fehler der DIVERA-Quelle nennen den konkreten Statuscode, ohne den Access-Key offenzulegen.
 curl --insecure --silent --fail \
   --cookie "$session_cookie=$session_token" --header 'Content-Type: application/json' --request PUT \
   --data '{"accessKey":"http-error"}' "$base_url/api/units/1/divera" >/dev/null
@@ -1939,18 +2355,27 @@ curl --insecure --silent --fail \
   --cookie "$session_cookie=$session_token" --header 'Content-Type: application/json' --request PUT \
   --data '{"accessKey":"test"}' "$base_url/api/units/1/divera" >/dev/null
 
-# Die periodische DIVERA-Kurzabfrage lädt Alarme, aber keine Stammdaten.
 : > "$divera_log"
-# Die Zusammenfassungsoption akzeptiert nur 0/1 und keine Query-Arrays oder erratenen Wahrheitswerte.
+# Szenario: Werte der Zusammenfassungsoption
+# Gegeben: Der DIVERA-Endpunkt hat eine optionale Zusammenfassungsabfrage.
+# Wenn: Anfragen senden verschiedene ungültige Query-Werte.
+# Dann: Die Zusammenfassungsoption akzeptiert nur 0/1 und keine Query-Arrays oder erratenen Wahrheitswerte.
 for summary in 'summary%5B%5D=1' 'summary=true' 'summary=2'; do
   test "$(curl --insecure --silent --write-out '|%{http_code}' --cookie "$session_cookie=$force_token" \
     "$base_url/api/units/1/divera?$summary")" = '{"error":"Zusammenfassungsoption ist ungültig"}|400'
 done
-# Die Zusammenfassungsabfrage liefert weiterhin Alarme und eine native leere Fahrzeugliste.
+# Szenario: Alarmdaten in der DIVERA-Kurzabfrage
+# Gegeben: DIVERA bietet Alarme und Stammdaten für die Einheit an.
+# Wenn: Eine zugeordnete Führungskraft ruft nur die Zusammenfassung ab.
+# Dann: Die Anwendung lädt die Alarme, aber keine Stammdaten, und liefert eine native leere Fahrzeugliste.
 curl --insecure --silent --fail --cookie "$session_cookie=$force_token" "$base_url/api/units/1/divera?summary=1" |
   php -r '$data=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); assert(count($data["alarms"])===2); assert($data["vehicles"]===[]);'
 test "$(grep --count '^GET /api/v2/alarms$' "$divera_log")" = 1
 ! grep --quiet '^GET /api/v2/pull/all$' "$divera_log"
+# Szenario: Keine DIVERA-Verwaltung durch Führungskräfte
+# Gegeben: Eine Führungskraft darf die Alarme ihrer Einheit abrufen.
+# Wenn: Sie versucht, die DIVERA-Konfiguration zu ändern oder Mitglieder zu synchronisieren.
+# Dann: Beide Verwaltungsaufrufe werden mit HTTP 403 abgewiesen.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$force_token" --header 'Content-Type: application/json' --request PUT \
   --data '{"accessKey":"verboten"}' "$base_url/api/units/1/divera")" = 403
@@ -1958,7 +2383,10 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$force_token" --header 'Content-Type: application/json' --request POST \
   "$base_url/api/units/1/divera/members/sync")" = 403
 
-# Eine unbekannte DIVERA-ID wird nicht als lokaler Einsatz importiert.
+# Szenario: DIVERA-Einzelimport durch Führungskräfte
+# Gegeben: DIVERA bietet einen bekannten Alarm an; eine andere ID ist unbekannt.
+# Wenn: Eine zugeordnete Führungskraft versucht den Einzelimport beider IDs.
+# Dann: Die unbekannte ID liefert HTTP 404; der angebotene Alarm wird importiert.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$force_token" --header 'Content-Type: application/json' \
   --data '{"id":"kein-solcher-alarm"}' "$base_url/api/units/1/divera/import")" = 404
@@ -1966,7 +2394,10 @@ curl --insecure --silent --fail \
   --cookie "$session_cookie=$force_token" --header 'Content-Type: application/json' \
   --data '{"id":"alarm-1"}' "$base_url/api/units/1/divera/import" >/dev/null
 
-# Ein erneuter Import aktualisiert ergänzte Fahrzeugnamen; mehrdeutige IDs fallen auf die DIVERA-ID zurück.
+# Szenario: Fahrzeugnamen beim Neuimport
+# Gegeben: Fahrzeug-IDs lassen sich inzwischen eindeutig oder mehrdeutig auflösen.
+# Wenn: Der Einsatz wird erneut importiert.
+# Dann: Ein erneuter Import aktualisiert ergänzte Fahrzeugnamen; mehrdeutige IDs fallen auf die DIVERA-ID zurück.
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="UPDATE vehicles SET name='LF Nachbareinheit neu' WHERE unit_id=$second_unit_id AND divera_id='external-1'"
 curl --insecure --silent --fail \
@@ -1982,10 +2413,8 @@ curl --insecure --silent --fail --cookie "$session_cookie=$force_token" "$base_u
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="DELETE FROM units WHERE organization_id=1 AND name='Dritte Einheit'"
 
-# Eine nachträglich importierte Einheitenzuordnung invalidiert einen bestehenden Gesamtbericht.
 imported_incident_id=$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" --user="$DB_USER" --batch --skip-column-names \
   einsatzberichte --execute="SELECT id FROM incidents WHERE organization_id=1 AND divera_id='alarm-1'")
-# Die lokal gesetzte Übungskennzeichnung eines DIVERA-Einsatzes bleibt bei Einzel- und Vollimporten erhalten.
 imported_exercise_revision=$(curl --insecure --silent --fail --cookie "$session_cookie=$force_token" "$base_url/api/incidents" |
   INCIDENT_ID="$imported_incident_id" php -r '
     $items=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
@@ -1995,6 +2424,10 @@ imported_exercise_revision=$(curl --insecure --silent --fail --cookie "$session_
   ')
 curl --insecure --silent --fail --cookie "$session_cookie=$force_token" --header 'Content-Type: application/json' --request PUT \
   --data "{\"isExercise\":true,\"revision\":$imported_exercise_revision}" "$base_url/api/incidents/$imported_incident_id/exercise" >/dev/null
+# Szenario: Weitere alarmierte Einheit nach Abschluss
+# Gegeben: Ein DIVERA-Einsatz ist lokal als Übung gekennzeichnet und wurde bereits konsolidiert.
+# Wenn: Ein Import ordnet ihn einer zusätzlichen Einheit zu.
+# Dann: Der bestehende Abschluss wird ungültig.
 before_assignment=$(consolidation_data 'Vor zusätzlicher Einheit' "$imported_incident_id")
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="UPDATE incidents SET consolidated_at=UTC_TIMESTAMP() WHERE divera_id='alarm-1'"
@@ -2006,18 +2439,27 @@ curl --insecure --silent --fail \
   --data '{"id":"alarm-1"}' "$base_url/api/units/$second_unit_id/divera/import" >/dev/null
 test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" --batch --skip-column-names \
   einsatzberichte --execute="SELECT consolidated_at IS NULL FROM incidents WHERE divera_id='alarm-1'")" = 1
-# Die zusätzliche Zuordnung erhöht die Einsatzrevision genau einmal.
+# Szenario: Einsatzrevision bei neuer Zuordnung
+# Gegeben: Ein Einsatzstand wurde vor einer zusätzlichen Einheitenzuordnung geladen.
+# Wenn: Die Einheit wird beim Import ergänzt.
+# Dann: Die zusätzliche Zuordnung erhöht die Einsatzrevision genau einmal.
 after_assignment=$(consolidation_data 'Nach zusätzlicher Einheit' "$imported_incident_id")
 BEFORE="$before_assignment" AFTER="$after_assignment" php -r '
   $before=json_decode(getenv("BEFORE"),true,512,JSON_THROW_ON_ERROR);
   $after=json_decode(getenv("AFTER"),true,512,JSON_THROW_ON_ERROR);
   assert($after["revision"]===$before["revision"]+1);
 '
-# Der alte Gesamtstand bleibt nach einer zusätzlichen Einheitenzuordnung ungültig, auch bevor deren Bericht existiert.
+# Szenario: Alter Gesamtstand nach neuer Zuordnung
+# Gegeben: Der alten Konsolidierung fehlt eine inzwischen hinzugekommene Einheit.
+# Wenn: Die Wehrführung verwendet den alten Gesamtstand vor dem neuen Einheitsbericht.
+# Dann: Der alte Gesamtstand bleibt nach einer zusätzlichen Einheitenzuordnung ungültig, auch bevor deren Bericht existiert.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$session_token" \
   --header 'Content-Type: application/json' --request PUT --data "$before_assignment" "$base_url/api/incidents/$imported_incident_id/consolidation")" = 409
 
-# Bereits der erste Bericht friert die Quellen ein; identische Neuimporte lassen seine Revision und den Gesamtstand unverändert.
+# Szenario: Quellen nach dem ersten Bericht
+# Gegeben: Für einen importierten Einsatz existiert der erste Einheitsbericht.
+# Wenn: DIVERA liefert identische Daten erneut.
+# Dann: Bereits der erste Bericht friert die Quellen ein; identische Neuimporte lassen seine Revision und den Gesamtstand unverändert.
 import_report_payload="${base_report_payload/69\/2026/86\/2026}"
 imported_report_id=$(curl --insecure --silent --fail --cookie "$session_cookie=$force_token" --header 'Content-Type: application/json' \
   --data "$import_report_payload" "$base_url/api/incidents/$imported_incident_id/reports" |
@@ -2032,7 +2474,10 @@ BEFORE="$after_assignment" AFTER="$before_import_consolidation" REPORT="$before_
 '
 curl --insecure --silent --fail --cookie "$session_cookie=$force_token" --header 'Content-Type: application/json' \
   --data '{"id":"alarm-1"}' "$base_url/api/units/1/divera/import" >/dev/null
-# Der Einzelimport bewahrt die lokal gesetzte Übungskennzeichnung.
+# Szenario: Übung nach Einzelimport
+# Gegeben: Ein importierter Einsatz ist lokal als Übung markiert.
+# Wenn: Er wird einzeln erneut importiert.
+# Dann: Der Einzelimport bewahrt die lokal gesetzte Übungskennzeichnung.
 test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" --batch --skip-column-names \
   einsatzberichte --execute="SELECT is_exercise FROM incidents WHERE id=$imported_incident_id")" = 1
 after_import=$(report_data "$import_report_payload" "$force_token" "$imported_incident_id" "$imported_report_id")
@@ -2041,7 +2486,10 @@ BEFORE="$before_import" AFTER="$after_import" php -r '
   $after=json_decode(getenv("AFTER"),true,512,JSON_THROW_ON_ERROR);
   assert($after["revision"]===$before["revision"]);
 '
-# Ein identischer Neuimport lässt einen geladenen Editor gültig; erst dessen echte Speicherung widerruft alte Stände.
+# Szenario: Geladener Editor nach identischem Import
+# Gegeben: Ein Editor hat den aktuellen Bericht geladen.
+# Wenn: Ein identischer Neuimport läuft, danach speichert der Editor eine Änderung.
+# Dann: Ein identischer Neuimport lässt einen geladenen Editor gültig; erst dessen echte Speicherung widerruft alte Stände.
 test "$(consolidation_data 'Vor Neuimport' "$imported_incident_id")" = "$before_import_consolidation"
 before_import=$(PAYLOAD="$before_import" php -r '
   $data=json_decode(getenv("PAYLOAD"),false,512,JSON_THROW_ON_ERROR);
@@ -2050,20 +2498,32 @@ before_import=$(PAYLOAD="$before_import" php -r '
 ')
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$force_token" \
   --header 'Content-Type: application/json' --request PUT --data "$before_import" "$base_url/api/reports/$imported_report_id")" = 200
-# Die tatsächliche Berichtsspeicherung macht eine zuvor geladene Konsolidierung weiterhin ungültig.
+# Szenario: Geladene Konsolidierung nach echter Berichtsänderung
+# Gegeben: Die Wehrführung hat den Gesamtstand vor der Änderung eines Berichts geladen.
+# Wenn: Die Konsolidierung wird mit diesem Stand versucht.
+# Dann: Die tatsächliche Berichtsspeicherung macht eine zuvor geladene Konsolidierung weiterhin ungültig.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$session_token" \
   --header 'Content-Type: application/json' --request PUT --data "$before_import_consolidation" "$base_url/api/incidents/$imported_incident_id/consolidation")" = 409
 
-# Der Gesamtabgleich lädt jede Quelle einmal, ersetzt Stammdaten und importiert alle Einsätze idempotent.
+# Szenario: Vollständiger DIVERA-Abgleich
+# Gegeben: Die Testquelle liefert Stammdaten und Alarme.
+# Wenn: Eine Einheit führt den Gesamtabgleich aus.
+# Dann: Der Gesamtabgleich lädt jede Quelle einmal, ersetzt Stammdaten und importiert alle Einsätze idempotent.
 : > "$divera_log"
 sync_response=$(curl --insecure --silent --fail \
   --cookie "$session_cookie=$session_token" --header 'Content-Type: application/json' --request POST \
   "$base_url/api/units/1/divera/sync")
 printf '%s' "$sync_response" | php -r '$data=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); assert($data["members"]===2); assert($data["qualifications"]===2); assert($data["vehicles"]===2); assert($data["incidentsCreated"]===1); assert($data["incidentsUpdated"]===0); assert($data["incidentsUnchanged"]===1); assert($data["incidentsWithDifferences"]===0); assert($data["assignmentsCreated"]===1);'
-# Der Gesamtabgleich bewahrt die lokal gesetzte Übungskennzeichnung ebenfalls.
+# Szenario: Übung nach Gesamtabgleich
+# Gegeben: Ein DIVERA-Einsatz ist lokal als Übung gekennzeichnet.
+# Wenn: Der Gesamtabgleich importiert ihn erneut.
+# Dann: Der Gesamtabgleich bewahrt die lokal gesetzte Übungskennzeichnung ebenfalls.
 test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" --batch --skip-column-names \
   einsatzberichte --execute="SELECT is_exercise FROM incidents WHERE id=$imported_incident_id")" = 1
-# Eine tatsächlich überschriebene Berichtsrevision bleibt auch nach einem identischen Gesamtabgleich ungültig.
+# Szenario: Alte Berichtsrevision nach identischem Abgleich
+# Gegeben: Eine Berichtsrevision wurde durch eine tatsächliche Änderung ersetzt.
+# Wenn: Nach einem identischen Gesamtabgleich versucht der alte Editor zu speichern.
+# Dann: Eine tatsächlich überschriebene Berichtsrevision bleibt auch nach einem identischen Gesamtabgleich ungültig.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' --cookie "$session_cookie=$force_token" \
   --header 'Content-Type: application/json' --request PUT --data "$after_import" "$base_url/api/reports/$imported_report_id")" = 409
 test "$(grep --count '^GET /api/v2/pull/all$' "$divera_log")" = 1
@@ -2072,7 +2532,10 @@ test "$(grep --count '^GET /api/v2/alarms$' "$divera_log")" = 1
 curl --insecure --silent --fail --cookie "$session_cookie=$force_token" "$base_url/api/units/1/resources" |
   php -r '$data=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR); $members=array_column($data["members"],null,"divera_id"); assert(count($members)===4); assert(count($data["vehicles"])===2); assert($members["m1"]["active"]===1 && $members["m1"]["qualifications"]==="AGT"); assert($members["m2"]["active"]===1 && $members["m2"]["qualifications"]==="MA"); assert($members["test-101"]["active"]===0 && $members["test-102"]["active"]===0);'
 
-# Ein identischer Gesamtabgleich lässt vorhandene Einsatz- und Berichtsrevisionen unverändert, ohne Duplikate oder Abweichungen zu melden.
+# Szenario: Idempotenter Gesamtabgleich
+# Gegeben: Der vorherige Abgleich hat Einsatz, Berichte und Stammdaten bereits erfasst.
+# Wenn: Die Einheit gleicht identische Quelldaten erneut ab.
+# Dann: Ein identischer Gesamtabgleich lässt vorhandene Einsatz- und Berichtsrevisionen unverändert, ohne Duplikate oder Abweichungen zu melden.
 : > "$divera_log"
 before_identical_sync=$(consolidation_data 'Identischer Gesamtabgleich' "$imported_incident_id")
 curl --insecure --silent --fail \
@@ -2083,13 +2546,19 @@ test "$(consolidation_data 'Identischer Gesamtabgleich' "$imported_incident_id")
 test "$(grep --count '^GET /api/v2/pull/all$' "$divera_log")" = 1
 test "$(grep --count '^GET /api/v2/alarms$' "$divera_log")" = 1
 
-# Ein DIVERA-Neuimport entfernt kein zusätzlich im Bericht gespeichertes Fahrzeug.
+# Szenario: Zusatzfahrzeug nach Neuimport
+# Gegeben: Zusätzliches Fahrzeug ist ausschließlich im Bericht gespeichert.
+# Wenn: Der DIVERA-Einsatz wird erneut importiert.
+# Dann: Ein DIVERA-Neuimport entfernt kein zusätzlich im Bericht gespeichertes Fahrzeug.
 test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" --batch --skip-column-names \
   einsatzberichte --execute="SELECT COUNT(*) FROM report_additional_vehicles WHERE report_id=$report_id_int AND vehicle='Zusatzfahrzeug'")" = 1
 
 # Apache kann zwei API-Anfragen gleichzeitig bearbeiten; der lokale PHP-Einzelprozess kann dies nicht.
-# Gesamtabgleich mit leerem JSON-Objekt und Berichte mit echter Besatzung warten in beiden Startreihenfolgen ohne Deadlock auf Einsatz-/Mitgliedssperren.
 # Die Zuordnung folgt InnoDB-Transaktions- und Sperr-IDs, nicht der Thread-/Schlüsseldarstellung impliziter Insertsperren.
+# Szenario: Gleichzeitige Berichte und DIVERA-Abgleiche
+# Gegeben: Apache verarbeitet parallele Anfragen und die Datenbank hält Einsatz- bzw. Mitgliedssperren.
+# Wenn: Abgleich und Berichtsspeicherung werden in beiden Reihenfolgen gestartet.
+# Dann: Gesamtabgleich mit leerem JSON-Objekt und Berichte mit echter Besatzung warten in beiden Startreihenfolgen ohne Deadlock auf Einsatz-/Mitgliedssperren.
 if [[ -n "${TEST_BASE_URL:-}" ]]; then
   REPORT_ID="$imported_report_id" INCIDENT_ID="$imported_incident_id" REPORT_PAYLOAD="$import_report_payload" \
     UNRELATED_INCIDENT_ID="$duplicate_incident_id" FORCE_COOKIE="$session_cookie=$force_token" \
@@ -2170,7 +2639,10 @@ if [[ -n "${TEST_BASE_URL:-}" ]]; then
       }
       return json_decode(substr($output,0,-4),true,512,JSON_THROW_ON_ERROR);
     };
-    // Ohne Quellenänderung gelingen beide Startreihenfolgen; nur der echte Berichtsschreibzugriff erhöht Revisionen.
+    // Szenario: Gleichzeitige Schreibzugriffe ohne geänderte DIVERA-Quelle
+    // Gegeben: Der Vollabgleich liefert unveränderte Alarmdaten und eine Transaktion hält eine Mitgliedssperre.
+    // Wenn: Abgleich und Berichtsänderung oder -anlage starten in beiden Reihenfolgen.
+    // Dann: Beide Zugriffe gelingen, aber nur der Berichtsschreibzugriff erhöht die Revisionen.
     foreach(["save","create"] as $action) foreach(["report","sync"] as $first) {
       $incidentId=$action==="save" ? (int)getenv("INCIDENT_ID") : $creationIncidentId;
       $reportId=(int)getenv("REPORT_ID");
@@ -2223,7 +2695,10 @@ if [[ -n "${TEST_BASE_URL:-}" ]]; then
       }
     }
 
-    // Ein gleichzeitig angelegter Alarm muss vor Mitgliedern gesperrt werden, auch wenn er in einer Bestandsabfrage noch fehlt.
+    // Szenario: Zeitgleich angelegter Alarm und Ressourcenabgleich
+    // Gegeben: Eine offene Transaktion legt einen Alarm an, der bei einer Bestandsabfrage noch fehlen kann.
+    // Wenn: Der Vollabgleich wartet auf diesen Einsatz und ein anderer Bericht speichert eine Besatzung.
+    // Dann: Der Abgleich sperrt zuerst den Alarm; der andere Bericht bleibt schreibbar.
     assert((int)query("SELECT COUNT(*) FROM reports WHERE incident_id=?",[$creationIncidentId])->fetchColumn()===0);
     query("DELETE FROM incidents WHERE id=? AND organization_id=1",[$creationIncidentId]);
     db()->beginTransaction();
@@ -2261,7 +2736,10 @@ if [[ -n "${TEST_BASE_URL:-}" ]]; then
   '
 fi
 
-# Fehlerhafte Stammdaten rollen auch eine zuvor wirklich geänderte, noch nicht historisierte Alarmquelle zurück.
+# Szenario: Rollback bei fehlerhaften Stammdaten
+# Gegeben: Ein Abgleich erhält einen geänderten Alarm ohne eingefrorene Quellen und fehlerhafte Stammdaten.
+# Wenn: Der Vollabgleich verarbeitet zuerst den Alarm und scheitert an den Stammdaten.
+# Dann: Fehlerhafte Stammdaten rollen auch eine zuvor wirklich geänderte, noch nicht historisierte Alarmquelle zurück.
 before_failed_sync=$(consolidation_data 'Unverändert' "$imported_incident_id")
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="UPDATE units SET divera_access_key='malformed' WHERE id=1;
@@ -2274,12 +2752,18 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   "$base_url/api/units/1/divera/sync")" = 502
 test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" --batch --skip-column-names \
   einsatzberichte --execute="SELECT CONCAT((SELECT COUNT(*) FROM vehicles WHERE unit_id=1),'|',(SELECT COUNT(*) FROM member_units WHERE unit_id=1))")" = '2|4'
-# Auch die bereits vor den Stammdaten ausgeführten Importe und Revisionserhöhungen werden bei einem Abgleichfehler zurückgerollt.
+# Szenario: Keine Teilimporte bei Abgleichfehlern
+# Gegeben: Im laufenden Abgleich wurden Alarmdaten und Revisionen bereits geändert.
+# Wenn: Der spätere Stammdatenabgleich löst einen Fehler aus.
+# Dann: Auch die bereits vor den Stammdaten ausgeführten Importe und Revisionserhöhungen werden bei einem Abgleichfehler zurückgerollt.
 test "$(consolidation_data 'Unverändert' "$imported_incident_id")" = "$before_failed_sync"
 test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" --batch --skip-column-names \
   einsatzberichte --execute="SELECT CONCAT(title,'|',revision,'|',report_data_frozen) FROM incidents WHERE organization_id=1 AND divera_id='alarm-2'")" = "$before_failed_alarm"
 
-# Nicht mehr gelieferte Mitglieder werden inaktiv, bleiben in historischen Berichten und sind nicht neu auswählbar.
+# Szenario: Nicht mehr gelieferte Mitglieder
+# Gegeben: Ein bisher aktives Mitglied kommt in einem Bericht vor.
+# Wenn: DIVERA liefert das Mitglied beim nächsten Abgleich nicht mehr.
+# Dann: Nicht mehr gelieferte Mitglieder werden inaktiv, bleiben in historischen Berichten und sind nicht neu auswählbar.
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="INSERT IGNORE INTO report_crew(report_id,member_id,member_name) SELECT $report_id_int,id,name FROM members WHERE organization_id=1 AND divera_id='m2';
     UPDATE units SET divera_access_key='reduced' WHERE id=1"
@@ -2298,18 +2782,23 @@ curl --insecure --silent --fail --cookie "$session_cookie=$force_token" "$base_u
 inactive_member_id=$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" --batch --skip-column-names \
   einsatzberichte --execute="SELECT m.id FROM members m JOIN member_units mu ON mu.member_id=m.id WHERE mu.unit_id=1 AND mu.active=0 AND m.divera_id='m2'")
 
-# Ein bereits zugeordnetes inaktives Mitglied kann auch im selben Bericht nicht manipuliert umgeordnet werden.
 inactive_reassignment="${report_without_travel_times/\"crew\":[]/\"crew\":[{\"memberId\":$inactive_member_id,\"vehicle\":\"HLF 20\",\"role\":\"besatzung\"}]}"
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="UPDATE reports SET status='unit_review' WHERE id=$report_id_int"
-# Die aktuelle Revision erlaubt keine manipulierte Umordnung eines inaktiven Mitglieds.
+# Szenario: Inaktive Besatzung trotz aktueller Revision
+# Gegeben: Der Editor lädt die aktuelle Fassung eines Berichts mit inaktiver Besatzung.
+# Wenn: Er sendet eine geänderte Zuordnung für das inaktive Mitglied.
+# Dann: Die aktuelle Revision erlaubt keine manipulierte Umordnung eines inaktiven Mitglieds.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$leader_token" --header 'Content-Type: application/json' --request PUT \
   --data "$(report_data "$inactive_reassignment")" "$base_url/api/reports/$report_id")" = 400
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="UPDATE reports SET status='wehr_review' WHERE id=$report_id_int"
 
-# Ein inaktives Mitglied kann nicht manipuliert einem weiteren Bericht hinzugefügt werden.
+# Szenario: Keine neue Besatzung aus inaktiven Mitgliedern
+# Gegeben: Das Mitglied ist für die Einheit nicht mehr aktiv.
+# Wenn: Ein weiterer Bericht versucht, es neu aufzunehmen.
+# Dann: Ein inaktives Mitglied kann nicht manipuliert einem weiteren Bericht hinzugefügt werden.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$force_token" --header 'Content-Type: application/json' \
   --data "{\"unitId\":1,\"runningNumber\":\"99/2026\",\"damagedParty\":{},\"damagingParty\":{},\"incidentCommand\":{},\"narrative\":\"Test\",\"departedAt\":null,\"arrivedAt\":null,\"endedAt\":\"2026-08-22T20:00:00.000Z\",\"incidentType\":\"Technische Hilfe\",\"classification\":{\"site\":[],\"cause\":[],\"technical\":[]},\"crew\":[{\"memberId\":$inactive_member_id,\"vehicle\":\"\",\"role\":\"besatzung\"}]}" \
@@ -2318,7 +2807,10 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie "$session_cookie=$force_token" --header 'Content-Type: application/json' --request POST \
   "$base_url/api/units/1/divera/sync")" = 403
 
-# Namens- und Zeitgleichstände werden über IDs stabil aufgelöst; Qualifikationen und sämtliche JSON-Felder bleiben deterministisch und nativ.
+# Szenario: Deterministische Ressourcenausgabe
+# Gegeben: Ressourcen haben gleiche Zeitwerte oder Namen; Qualifikationen und Fahrzeugdaten sind vorhanden.
+# Wenn: Die API lädt die Ressourcen und die zugehörigen Felder.
+# Dann: Namens- und Zeitgleichstände werden über IDs stabil aufgelöst; Qualifikationen und sämtliche JSON-Felder bleiben deterministisch und nativ.
 API_BASE_URL="$base_url" COOKIE="$session_cookie=$session_token" SECOND_UNIT_ID="$second_unit_id" \
   SESSION_COOKIE="$session_cookie" php -r '
   require "support.php";
@@ -2389,7 +2881,10 @@ API_BASE_URL="$base_url" COOKIE="$session_cookie=$session_token" SECOND_UNIT_ID=
   }
 '
 
-# Neu ausgestellte Wiederherstellungslinks verwenden UTC für die 30-Minuten-Gültigkeit und erhalten ihren Token bei sofortiger Wiederholung.
+# Szenario: Gültigkeit von Wiederherstellungslinks
+# Gegeben: Ein Konto kann einen Wiederherstellungslink erhalten.
+# Wenn: Es fordert einen Link an und wiederholt die Anfrage sofort.
+# Dann: Neu ausgestellte Wiederherstellungslinks verwenden UTC für die 30-Minuten-Gültigkeit und erhalten ihren Token bei sofortiger Wiederholung.
 if [[ -z "${TEST_BASE_URL:-}" ]]; then
   php test/fake-smtp.php smtp-cert.pem smtp-key.pem 1 reset-messages.log >>smtp-server.log 2>&1 &
   smtp_pid=$!
@@ -2413,7 +2908,10 @@ if [[ -z "${TEST_BASE_URL:-}" ]]; then
   rm -f reset-messages.log
 fi
 
-# Historische Quellen und Namen bleiben ab dem ersten Bericht stabil; verworfene Abweichungen werden ohne fremde Inhaltskopien gemeldet.
+# Szenario: Unveränderliche historische Quellen
+# Gegeben: Der erste Bericht friert Quellen ein und speichert historische Namen.
+# Wenn: Stammdaten ändern sich und DIVERA liefert abweichende Einsatzdetails.
+# Dann: Historische Quellen und Namen bleiben ab dem ersten Bericht stabil; verworfene Abweichungen werden ohne fremde Inhaltskopien gemeldet.
 historical_ids=$(FORCE_COOKIE="$session_cookie=$force_token" COMMAND_COOKIE="$session_cookie=$session_token" \
   LEADER_COOKIE="$session_cookie=$leader_token" OTHER_COOKIE="$session_cookie=$other_force_token" \
   SECOND_UNIT_ID="$second_unit_id" API_BASE_URL="$base_url" php -r '
@@ -2458,7 +2956,10 @@ historical_ids=$(FORCE_COOKIE="$session_cookie=$force_token" COMMAND_COOKIE="$se
     assert(!str_contains(json_encode($result,JSON_THROW_ON_ERROR),"historical-"));
   };
 
-  // Vor dem ersten Bericht werden echte Quellen-/Fahrzeugänderungen genau einmal übernommen.
+  // Szenario: Geänderte Quelle vor dem ersten Bericht
+  // Gegeben: Ein importierter Einsatz hat noch keinen Einheitsbericht.
+  // Wenn: Die Quelle ändert Fahrzeugliste und Einsatzdetails und liefert danach dieselben Daten erneut.
+  // Dann: Die Änderungen werden genau einmal übernommen und erhöhen die Einsatzrevision einmal.
   $setKey("historical-before");
   $id=$import()["id"];
   $before=$state($id);
@@ -2480,7 +2981,10 @@ historical_ids=$(FORCE_COOKIE="$session_cookie=$force_token" COMMAND_COOKIE="$se
   $payload=["unitId"=>1,"runningNumber"=>"89/Archiv","narrative"=>"Historischer Bericht 89",
     "endedAt"=>"2027-01-01T02:00:00.000Z","incidentType"=>"Technische Hilfe","classification"=>new stdClass(),
     "additionalVehicles"=>["Reserve Historisch"],"crew"=>[["memberId"=>$anna,"vehicle"=>"HLF 20","role"=>"besatzung","name"=>"Manipuliert"]]];
-  // Eine erst beim Besatzungsspeichern ungültige Erstanlage hinterlässt weder Bericht noch Freeze-Marker oder Revision.
+  // Szenario: Erster Bericht mit ungültiger Besatzung
+  // Gegeben: Der importierte Einsatz hat noch keinen Bericht und seine Quelldaten sind veränderbar.
+  // Wenn: Eine Erstanlage scheitert an der Besatzung und der Bericht wird danach mit gültiger Besatzung angelegt.
+  // Dann: Der Fehler ändert weder Bericht, Freeze-Marker noch Revision; erst die gültige Anlage friert die Quelle ein.
   $failedPayload=$payload;
   $failedPayload["crew"][0]["memberId"]=900000;
   $beforeFailed=$state($id);
@@ -2491,7 +2995,10 @@ historical_ids=$(FORCE_COOKIE="$session_cookie=$force_token" COMMAND_COOKIE="$se
   assert((int)$frozen["incident"]["report_data_frozen"]===1 && (int)$frozen["reports"][0]["report_year"]===2026);
   assert($frozen["reports"][0]["status"]==="author_draft" && $frozen["reports"][0]["personnel"]==="Anna Beispiel");
 
-  // Dieselbe Nummer ist im Folgejahr belegt; ein verworfener Jahreswechsel darf weder Alarmzeit noch Berichtsjahr verschieben.
+  // Szenario: Abweichendes Berichtsjahr nach erneutem Import
+  // Gegeben: Die laufende Nummer ist auch im Folgejahr belegt und die ursprüngliche Alarmierung ist eingefroren.
+  // Wenn: DIVERA liefert abweichende Daten mit Alarmierung im Folgejahr.
+  // Dann: Die Abweichung wird gemeldet und der bestehende Stand bleibt unverändert.
   $next=$call("/api/incidents","POST",["title"=>"Jahresnummernvergleich","startedAt"=>"2026-12-31T23:30:00.000Z","unitIds"=>[1]],$command,201)["id"];
   $nextPayload=$payload;
   $nextPayload["crew"]=$nextPayload["additionalVehicles"]=[];
@@ -2501,7 +3008,10 @@ historical_ids=$(FORCE_COOKIE="$session_cookie=$force_token" COMMAND_COOKIE="$se
   $warning=$import();
   $warn($warning,$id);
   assert(str_contains($warning["warning"],"Fahrzeugliste") && $state($id)===$frozen);
-  // Auch die bereits alarmierte Einheit ohne eigenen Bericht behält ab dem allerersten Bericht ihren Snapshot.
+  // Szenario: Historischer Snapshot ohne eigenen Bericht
+  // Gegeben: Eine bereits alarmierte zweite Einheit hat noch keinen Bericht.
+  // Wenn: Ihre DIVERA-Daten ändern sich nach dem ersten Bericht einer anderen Einheit.
+  // Dann: Auch ihr Fahrzeug-Snapshot sowie Alarmzeit und Berichtsjahr bleiben unverändert.
   $setKey("historical-after",$earlyUnit);
   $earlyWarning=$import($earlyUnit);
   $warn($earlyWarning,$id);
@@ -2510,7 +3020,10 @@ historical_ids=$(FORCE_COOKIE="$session_cookie=$force_token" COMMAND_COOKIE="$se
   $call("/api/reports/$reportId","PUT",$payload);
   assert($readReport($id)["report_year"]===2026 && $readReport($id)["alarmed_at"]==="2026-12-31T22:45:00.000Z");
 
-  // Konto-/Stammdatenänderungen ändern weder historischen Autor noch bestehende Besatzung, Zusammenfassungen oder Übergangsakteure.
+  // Szenario: Historische Namen nach Stammdatenänderungen
+  // Gegeben: Ein Einheitsbericht und seine Übergänge speichern historische Namen.
+  // Wenn: Ein Benutzer wird umbenannt und Mitglieder- sowie Fahrzeugdaten werden neu synchronisiert.
+  // Dann: Autor, Besatzung, Zusammenfassungen und Übergangsakteure behalten ihre gespeicherten Namen.
   $force=one("SELECT id,name,email,role FROM users WHERE organization_id=1 AND email=?",["fuehrungskraft@example.test"]);
   $call("/api/users/".$force["id"],"PUT",["name"=>"Führungskraft Heute","email"=>$force["email"],"role"=>$force["role"],"unitIds"=>[1]],$command);
   $setKey("historical-renamed");
@@ -2528,7 +3041,10 @@ historical_ids=$(FORCE_COOKIE="$session_cookie=$force_token" COMMAND_COOKIE="$se
   $assignment=$other["assignments"][0];
   assert($assignment["reportAuthorName"]===$force["name"]);
 
-  // Beibehaltene Personen behalten ihre Namen; neu aufgenommene Personen erhalten den aktuellen serverseitigen Namen.
+  // Szenario: Namenssnapshots beim Umverteilen und Aufnehmen
+  // Gegeben: Eine Person ist bereits im Bericht, eine andere ist im aktuellen Stamm verfügbar.
+  // Wenn: Besatzung wird umverteilt, ergänzt, entfernt und erneut aufgenommen.
+  // Dann: Vorhandene Zuordnungen behalten ihre Namen, neue erhalten den jeweils aktuellen serverseitigen Namen.
   $payload["revision"]=$report["revision"];
   $payload["crew"][0]["vehicle"]="";
   $payload["crew"][]=["memberId"=>$bernd,"vehicle"=>"","role"=>"besatzung","name"=>"Manipuliert"];
@@ -2558,7 +3074,10 @@ historical_ids=$(FORCE_COOKIE="$session_cookie=$force_token" COMMAND_COOKIE="$se
   assert($completed["incident"]["consolidated_at"]!==null);
   assert($completed["history"][0]["actor_name"]===$force["name"] && $completed["history"][1]["actor_name"]==="Führungskraft Heute");
 
-  // Identische oder nur umsortierte Fahrzeugquellen bewahren Abschlüsse und alle Revisionen auch beim vollständigen Abgleich.
+  // Szenario: Umsortierte Alarmfahrzeuge nach Abschluss
+  // Gegeben: Ein Einsatz hat einen abgeschlossenen Gesamtbericht und gespeicherte Fahrzeug-Snapshots.
+  // Wenn: Einzelimport und Vollabgleich erhalten dieselben Fahrzeuge in einer anderen Reihenfolge.
+  // Dann: Der Einsatz gilt unverändert; Abschluss, Revisionen und historische Namen bleiben erhalten.
   $setKey("historical-reordered");
   assert(!isset($import()["warning"]) && $state($id)===$completed);
   $synced=$call("/api/units/1/divera/sync","POST",[],$command);
@@ -2568,7 +3087,10 @@ historical_ids=$(FORCE_COOKIE="$session_cookie=$force_token" COMMAND_COOKIE="$se
   assert(in_array("Anna Beispiel",array_column($statistics["members"],"name"),true));
   assert(in_array("Bernd Später",array_column($statistics["members"],"name"),true));
 
-  // Abweichender Vollimport eines abgeschlossenen Einsatzes meldet nur Kategorien und erhält auch Besatzung, Zusatzfahrzeuge und Übergänge.
+  // Szenario: Abweichender Vollimport nach Abschluss
+  // Gegeben: Ein abgeschlossener Einsatz hat eingefrorene Einsatzdaten und gespeicherte Berichte.
+  // Wenn: Der Vollabgleich erhält abweichende Quelldaten.
+  // Dann: Nur Abweichungskategorien werden gemeldet; Besatzung, Zusatzfahrzeuge, Übergänge und der geladene Gesamtstand bleiben erhalten.
   $setKey("historical-after");
   $loaded=$aggregate($id);
   $synced=$call("/api/units/1/divera/sync","POST",[],$command);
@@ -2578,11 +3100,13 @@ historical_ids=$(FORCE_COOKIE="$session_cookie=$force_token" COMMAND_COOKIE="$se
   $call("/api/incidents/$id/consolidation","PUT",$loaded,$command);
   $completed=$state($id);
 
-  // Eine neue Einheit erhält ihren eigenen Snapshot trotz Abweichung; nur der Gesamtstand wird ungültig, bestehende Berichte bleiben gleich.
+  // Szenario: Neue Einheit mit abweichenden Quelldaten und Mailfehler
+  // Gegeben: Ein abgeschlossener Einsatz hat eingefrorene Daten; eine neue Einheit kann keine Benachrichtigung empfangen.
+  // Wenn: Der Einzelimport fügt die Einheit und ihren ersten Snapshot hinzu.
+  // Dann: Beide Warnungen erscheinen, nur der Gesamtabschluss verliert seine Gültigkeit und bestehende Berichte bleiben gleich.
   $loaded=$aggregate($id);
   $second=(int)getenv("SECOND_UNIT_ID");
   $setKey("historical-after",$second);
-  // Neue Zuordnungen warnen zugleich vor verworfenen Quelldaten und einem fehlgeschlagenen Mailversand.
   $mailRecipient=function(int $unit): int {
     query("INSERT INTO users(organization_id,unit_id,name,email,password_hash,role) VALUES(1,?,?,?,?,?)",
       [$unit,"Historienprüfung","historie-$unit@example.test","unbenutzbar","einheitsleitung"]);
@@ -2609,7 +3133,10 @@ historical_ids=$(FORCE_COOKIE="$session_cookie=$force_token" COMMAND_COOKIE="$se
   assert((int)$secondStored["report_year"]===2026 && $secondStored["alarmed_at"]==="2026-12-31T22:45:00.000Z");
   $call("/api/incidents/$id/consolidation","PUT",$aggregate($id),$command);
 
-  // Auch der Vollabgleich kombiniert beide Warnungen; eine neue Einheit zählt als geändert und invalidiert nur den Gesamtabschluss.
+  // Szenario: Neue Einheit mit zwei Warnungen im Vollabgleich
+  // Gegeben: Ein erneut abgeschlossener Einsatz erhält eine weitere Einheit mit abweichenden Quelldaten und fehlgeschlagener Mailzustellung.
+  // Wenn: Die Einheit führt einen vollständigen Abgleich aus.
+  // Dann: Beide Warnungen bleiben sichtbar; die Zuordnung zählt als Änderung und hebt nur den Gesamtabschluss auf.
   $completed=$state($id);
   $mailUnit=$call("/api/units","POST",["name"=>"Nachalarmierte Historieneinheit"],$command,201)["id"];
   $setKey("historical-after",$mailUnit);
@@ -2628,7 +3155,10 @@ historical_ids=$(FORCE_COOKIE="$session_cookie=$force_token" COMMAND_COOKIE="$se
   $call("/api/incidents/$id/reports","POST",$nextPayload,$command,201);
   $call("/api/incidents/$id/consolidation","PUT",$aggregate($id),$command);
 
-  // Ein leerer Namenssnapshot legitimiert keinen mandantenfremden Autor; Berichtsansicht und Einzel-PDF bleiben gesperrt.
+  // Szenario: Mandantenfremder Autor ohne gespeicherten Namen
+  // Gegeben: Ein historischer Bericht erhält eine ungültige Zuordnung zu einem fremden Autor und einen leeren Namenssnapshot.
+  // Wenn: Einheits- und Wehrführung fragen Bericht und Einzel-PDF ab.
+  // Dann: Der Bericht bleibt unsichtbar und das PDF ist nicht verfügbar.
   $valid=$state($id);
   $originalAuthor=one("SELECT author_id,author_name FROM reports WHERE id=?",[$reportId]);
   query("UPDATE reports SET author_id=900,author_name=?,updated_at=updated_at WHERE id=?",["",$reportId]);
@@ -2637,7 +3167,10 @@ historical_ids=$(FORCE_COOKIE="$session_cookie=$force_token" COMMAND_COOKIE="$se
     assert(count(array_filter($visible,fn($row)=>$row["id"]===$reportId))===0);
     $call("/api/reports/$reportId/pdf","GET",null,$viewer,404);
   }
-  // Nach Wiederherstellung der zulässigen Autorenzuordnung ist der unveränderte historische Bericht wieder sichtbar.
+  // Szenario: Wiederhergestellte historische Autorenzuordnung
+  // Gegeben: Der Bericht war wegen einer mandantenfremden Autorenzuordnung verborgen.
+  // Wenn: Die ursprüngliche Zuordnung samt Namenssnapshot wird wiederhergestellt.
+  // Dann: Der unveränderte Bericht wird wieder angezeigt und enthält den historischen Namen.
   query("UPDATE reports SET author_id=?,author_name=?,updated_at=updated_at WHERE id=?",
     [$originalAuthor["author_id"],$originalAuthor["author_name"],$reportId]);
   assert($state($id)===$valid);
@@ -2649,11 +3182,17 @@ historical_ids=$(FORCE_COOKIE="$session_cookie=$force_token" COMMAND_COOKIE="$se
   echo "$id|$reportId";
 ')
 IFS='|' read -r historical_incident_id historical_report_id <<< "$historical_ids"
-# Einzel- und Gesamt-PDFs verwenden historische Autor-/Besatzungs-/Fahrzeugnamen und niemals verworfene DIVERA-Inhalte.
+# Szenario: Historische Namen in PDFs
+# Gegeben: Stammdaten und verworfene DIVERA-Inhalte weichen vom gespeicherten Bericht ab.
+# Wenn: Einzel- und Gesamtbericht werden als PDF exportiert.
+# Dann: Einzel- und Gesamt-PDFs verwenden historische Autor-/Besatzungs-/Fahrzeugnamen und niemals verworfene DIVERA-Inhalte.
 assert_pdf "$session_token" "/api/reports/$historical_report_id/pdf" 'Historischer Bericht 89|Führungskraft Test|Anna Beispiel|Bernd Später|HLF 20|Reserve Historisch' 'Quellpatient'
 assert_pdf "$session_token" "/api/incidents/$historical_incident_id/consolidation/pdf" 'Historischer Gesamtbericht 89|Historischer Einsatz|Anna Beispiel|Bernd Später|Reserve Historisch' 'Quellpatient'
 
-# Passwort-Wiederherstellung verrät keine Konten und begrenzt neue Token anhand der UTC-Anforderungszeit.
+# Szenario: Neutrale Passwort-Wiederherstellung
+# Gegeben: Ein bestehendes und ein unbekanntes Konto sowie ein bereits angeforderter Link.
+# Wenn: Beide Adressen fordern Links an; die Anfrage wird innerhalb und außerhalb der Sperrzeit wiederholt.
+# Dann: Passwort-Wiederherstellung verrät keine Konten und begrenzt neue Token anhand der UTC-Anforderungszeit.
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --header 'Content-Type: application/json' \
   --data '{"email":"nicht-registriert@example.test"}' \
@@ -2671,7 +3210,10 @@ test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-characte
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="DELETE FROM password_resets WHERE user_id=(SELECT id FROM users WHERE email='admin@example.test')"
 
-# Abgelaufene Reset-Tokens geben keinen Zugriff auf den Wiederherstellungskontext.
+# Szenario: Abgelaufener Wiederherstellungslink
+# Gegeben: Ein Wiederherstellungstoken ist abgelaufen.
+# Wenn: Der Browser fragt dessen Wiederherstellungskontext an.
+# Dann: Abgelaufene Reset-Tokens geben keinen Zugriff auf den Wiederherstellungskontext.
 reset_token='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
 reset_hash=$(php -r "echo hash('sha256', '$reset_token');")
 expired_token='cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
@@ -2683,7 +3225,10 @@ test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --data "{\"token\":\"$expired_token\"}" \
   "$base_url/api/password-reset/context")" = 400
 
-# Reset-Anforderungen entfernen abgelaufene Token anderer Konten, erhalten gültige Links und verraten auch bei unbekannten Adressen keine Konten.
+# Szenario: Abgelaufene Links bei neuen Anfragen
+# Gegeben: Andere Konten haben gültige und abgelaufene Tokens.
+# Wenn: Eine bekannte sowie eine unbekannte Adresse fordern Links an.
+# Dann: Reset-Anforderungen entfernen abgelaufene Token anderer Konten, erhalten gültige Links und verraten auch bei unbekannten Adressen keine Konten.
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="INSERT INTO password_resets(user_id,token_hash,expires_at) SELECT id,'$reset_hash',UTC_TIMESTAMP()+INTERVAL 30 MINUTE FROM users WHERE email='fuehrungskraft@example.test'"
 test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
@@ -2695,7 +3240,10 @@ test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" 
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="DELETE FROM password_resets WHERE token_hash='$reset_hash'"
 
-# Unbekannte Token werden abgelehnt; ein gültiger Link ist einmalig und beendet bestehende Sitzungen.
+# Szenario: Einmalige Passwort-Wiederherstellung
+# Gegeben: Ein Konto hat einen gültigen Link und bestehende Sitzungen.
+# Wenn: Ein unbekannter Token und danach der gültige Link werden verwendet; der gültige Link wird wiederholt.
+# Dann: Unbekannte Token werden abgelehnt; ein gültiger Link ist einmalig und beendet bestehende Sitzungen.
 MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --default-character-set=utf8mb4 --host="$db_host" --user="$DB_USER" einsatzberichte \
   --execute="INSERT INTO password_resets(user_id,token_hash,expires_at) SELECT id,'$reset_hash',UTC_TIMESTAMP()+INTERVAL 30 MINUTE FROM users WHERE email='admin@example.test'"
 curl --insecure --silent --fail \

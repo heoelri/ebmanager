@@ -37,6 +37,10 @@ export async function checkReportWorkflow({login, close, baseUrl}) {
       await page.goto(url, {waitUntil: 'networkidle'});
       await page.getByRole('heading', {name: title, exact: true}).waitFor();
     };
+    // Szenario: Einheitsbericht als Entwurf anlegen
+    // Gegeben: Eine Führungskraft hat einen Einsatz für ihre Einheit angelegt.
+    // Wenn: Sie gibt laufende Nummer, Einsatzzeiten, Einsatzart und Verlauf ein und speichert.
+    // Dann: Der Einheitsbericht wird angelegt und bleibt für die Führungskraft bearbeitbar.
     await open(author);
     const form = author.locator('#report');
     await form.getByLabel('Laufende Nummer').fill(`E2E-${id}`);
@@ -88,25 +92,43 @@ export async function checkReportWorkflow({login, close, baseUrl}) {
       await page.locator('#dialog').waitFor({state: 'hidden'});
       await page.getByRole('button', {name: label, exact: true}).waitFor({state: 'hidden'});
     }
+    // Szenario: Änderungen am Entwurf nach dem Neuladen
+    // Gegeben: Eine Führungskraft hat einen Entwurf mit Einsatzzeiten gespeichert.
+    // Wenn: Sie ändert den Einsatzverlauf und öffnet den Einsatz erneut.
+    // Dann: Der Entwurf enthält die Änderung und behält seine Einsatzzeiten.
     await open(author);
     const initial = await report(author, 'author_draft', 'Erster Browserbericht');
     await edit(author, 'Bearbeiteter Browserbericht');
     await open(author);
     const edited = await report(author, 'author_draft', 'Bearbeiteter Browserbericht');
     assert.equal(edited.revision, initial.revision + 1);
+
+    // Szenario: Schreibschutz nach der Übergabe
+    // Gegeben: Der bearbeitete Bericht liegt als Entwurf vor.
+    // Wenn: Die Führungskraft sendet ihn an die Einheitsführung.
+    // Dann: Die Führungskraft sieht den Nur-Lese-Hinweis, die Einheitsführung den Prüfbericht.
     await submit(author, 'submit-to-unit', 'An Einheitsführung senden');
     await author.getByText(/Der Einsatzbericht ist für Sie jetzt nur noch lesbar/).waitFor();
-
     const leader = await signIn('leitung.mitte@demo.local');
     await open(leader);
     await report(leader, 'unit_review', 'Bearbeiteter Browserbericht');
+
+    // Szenario: Rückgabe an die Führungskraft
+    // Gegeben: Der Bericht liegt der Einheitsführung zur Prüfung vor.
+    // Wenn: Sie gibt ihn mit einem Kommentar an die Führungskraft zurück.
+    // Dann: Die Führungskraft kann den Bericht wieder bearbeiten und erneut einreichen.
     await returnReport(leader, 'return-to-author', 'An Führungskraft zurückgeben', 'Bitte Verlauf ergänzen.');
     await open(author);
+    await report(author, 'author_draft', 'Bearbeiteter Browserbericht');
     await edit(author, 'Ergänzter Browserbericht');
     await submit(author, 'submit-to-unit', 'An Einheitsführung senden');
+
+    // Szenario: Erster Gesamtbericht nach Übergabe
+    // Gegeben: Der überarbeitete Bericht liegt der Einheitsführung vor.
+    // Wenn: Die Einheitsführung leitet ihn an die Wehrführung weiter.
+    // Dann: Die Wehrführung sieht den Bericht und kann den Gesamtbericht speichern.
     await open(leader);
     await submit(leader, 'submit-to-command', 'An Wehrführung senden');
-
     const command = await signIn('wehrleitung@demo.local');
     await open(command);
     await report(command, 'wehr_review', 'Ergänzter Browserbericht');
@@ -122,17 +144,33 @@ export async function checkReportWorkflow({login, close, baseUrl}) {
       assert(incident.consolidated_at);
       assert.equal(incident.consolidated_text, text);
     }
-    await consolidate('Erster Gesamtbericht aus dem Browser');
+    const draft = 'Erster Gesamtbericht aus dem Browser';
+    await consolidate(draft);
+
+    // Szenario: Rückgabe hebt den Abschluss des Gesamtberichts auf
+    // Gegeben: Die Wehrführung hat den Gesamtbericht bereits abgeschlossen.
+    // Wenn: Sie gibt den Einheitsbericht mit einem Kommentar an die Einheitsführung zurück.
+    // Dann: Der Arbeitsstand bleibt sichtbar, aber Konsolidierung und PDF sind nicht verfügbar.
     await returnReport(command, 'return-to-unit', 'An Einheitsführung zurückgeben', 'Bitte abschließend prüfen.');
     await open(command);
     const returned = (await json(command, 'incidents')).find(item => item.id === id);
     assert.equal(returned.consolidated_at, null);
-    assert.equal(returned.consolidated_text, 'Erster Gesamtbericht aus dem Browser');
+    assert.equal(returned.consolidated_text, draft);
+    await command.getByText('Bisheriger Arbeitsstand:', {exact: true}).waitFor();
+    await command.getByText(draft).waitFor();
     assert.equal(await command.locator('#consolidate').count(), 0);
+    assert.equal(await command.getByRole('button', {name: 'Gesamtbericht als PDF', exact: true}).count(), 0);
+
+    // Szenario: Abschluss nach erneuter Übergabe
+    // Gegeben: Der zurückgegebene Bericht liegt wieder der Einheitsführung vor.
+    // Wenn: Sie überarbeitet ihn und sendet ihn erneut an die Wehrführung.
+    // Dann: Die Wehrführung kann den bisherigen Arbeitsstand abschließen und der Prüfverlauf bleibt erhalten.
     await open(leader);
+    await report(leader, 'unit_review', 'Ergänzter Browserbericht');
     await edit(leader, 'Abschließend geprüfter Browserbericht');
     await submit(leader, 'submit-to-command', 'An Wehrführung senden');
     await open(command);
+    assert.equal(await command.getByLabel('Konsolidierter Bericht').inputValue(), draft);
     const final = await report(command, 'wehr_review', 'Abschließend geprüfter Browserbericht');
     assert.deepEqual(final.history.map(item => item.to_status),
       ['author_draft', 'unit_review', 'author_draft', 'unit_review', 'wehr_review', 'unit_review', 'wehr_review']);
@@ -140,7 +178,10 @@ export async function checkReportWorkflow({login, close, baseUrl}) {
     assert(final.history.some(item => item.comment === 'Bitte abschließend prüfen.'));
     await consolidate('Abgeschlossener Gesamtbericht aus dem Browser');
 
-    // Der echte Browser entfernt das sichere Cookie; dessen Wiederverwendung bleibt serverseitig unwirksam.
+    // Szenario: Abmeldung beendet nur die eigene Sitzung
+    // Gegeben: Führungskraft und Einheitsführung sind in getrennten Sitzungen angemeldet.
+    // Wenn: Die Führungskraft meldet sich ab.
+    // Dann: Ihr Sitzungscookie ist gelöscht und ungültig, die andere Sitzung bleibt aktiv.
     const cookie = (await author.context().cookies()).find(item => item.name === '__Host-session');
     assert(cookie?.secure && cookie.httpOnly && cookie.sameSite === 'Strict');
     await write(author, 'POST', 'logout',

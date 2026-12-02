@@ -6,6 +6,10 @@ trap 'rm -rf "$directory"' EXIT
 alarm="$directory/api_v2_alarm.yaml"
 pull="$directory/api_v2_pull.yaml"
 
+# Szenario: Nur dokumentierte DIVERA-Lesewege
+# Gegeben: Die offiziellen OpenAPI-Dateien für Alarme und Pull-Daten stehen zur Verfügung.
+# Wenn: Die Vertragsprüfung lädt beide Dateien und vergleicht sie mit dem lokalen Fake.
+# Dann: Beide verwendeten Endpunkte dokumentieren GET; verwendete Alarm- und Ressourcenfelder und die erwarteten Fake-Container sind vorhanden.
 curl --fail --silent --show-error --retry 3 https://api.divera247.com/docs/api_v2_alarm.yaml --output "$alarm"
 curl --fail --silent --show-error --retry 3 https://api.divera247.com/docs/api_v2_pull.yaml --output "$pull"
 

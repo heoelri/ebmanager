@@ -3,6 +3,10 @@ declare(strict_types=1);
 
 require __DIR__ . '/../support.php';
 
+// Szenario: Neue MySQL-Verbindung verwendet UTC
+// Gegeben: Der Test läuft mit von UTC abweichender MySQL-Hostzeitzone.
+// Wenn: Die Anwendung öffnet ihre Datenbankverbindung.
+// Dann: Die Sitzung verwendet den Offset +00:00.
 assert(one('SELECT @@session.time_zone AS zone')['zone'] === '+00:00');
 $suffix = bin2hex(random_bytes(6));
 $organizationId = $unitId = $userId = $incidentId = null;
@@ -16,6 +20,10 @@ try {
         [$organizationId, 'UTC-Test', "$suffix@example.test", 'x']
     );
     $userId = (int)db()->lastInsertId();
+    // Szenario: Zeitpunkt eines Wiederherstellungslinks
+    // Gegeben: Ein Benutzerkonto ist gespeichert.
+    // Wenn: Ein Link wird angelegt, dann wird dessen Anforderungszeit auf die Fünf-Minuten-Grenze gesetzt.
+    // Dann: Die Zeit entsteht in UTC; genau fünf Minuten zählen nicht mehr als innerhalb der Sperrzeit.
     query(
         'INSERT INTO password_resets(user_id,token_hash,expires_at) VALUES(?,?,UTC_TIMESTAMP()+INTERVAL 30 MINUTE)',
         [$userId, hash('sha256', "UTC-Reset $suffix")]
@@ -33,6 +41,10 @@ try {
         'SELECT requested_at>UTC_TIMESTAMP()-INTERVAL 5 MINUTE recent FROM password_resets WHERE user_id=?',
         [$userId]
     )['recent'] === 0);
+    // Szenario: Standard- und Änderungszeit eines Berichts
+    // Gegeben: Die DB-Verbindung läuft bereits und Teststammdaten sind angelegt.
+    // Wenn: Zu einem neuen Einsatz wird ein Bericht angelegt und anschließend geändert.
+    // Dann: Anlage- und Änderungszeit stimmen mit der aktuellen UTC-Zeit überein.
     query(
         "INSERT INTO incidents(organization_id,title,started_at,address,message,remark,patient,caller,consolidated_text)
          VALUES(?,?,'2026-01-01T00:00:00.000Z','','','','','','')",

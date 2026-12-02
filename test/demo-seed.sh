@@ -8,9 +8,17 @@ trap '"${compose[@]}" --profile demo down --volumes --remove-orphans >/dev/null 
 export HTTP_PORT=0 HTTPS_PORT=0
 export DIVERA_API_BASE_URL=http://divera:8090
 
+# Szenario: Kein automatischer Demo-Import
+# Gegeben: Die Datenbank ist frisch und der Seed wurde noch nicht ausgeführt.
+# Wenn: Das Demo-Profil startet Web und Fake-DIVERA.
+# Dann: Die Organisationstabelle bleibt leer.
 "${compose[@]}" --profile demo up --build --detach --wait divera web
 [[ "$("${mysql[@]}" --execute='SELECT COUNT(*) FROM organizations')" == 0 ]]
 
+# Szenario: Wiederholbarer Demo-Seed
+# Gegeben: Die Datenbank enthält eine Nicht-Demo-Wehr mit demselben Namen.
+# Wenn: Der Seed wird zweimal ausgeführt.
+# Dann: Die Nicht-Demo-Wehr bleibt erhalten; eine Demo-Wehr mit definierten Rollen, Einheiten und Fachwerten entsteht genau einmal.
 "${mysql[@]}" --execute="
   INSERT INTO organizations(name) VALUES('Freiwillige Feuerwehr Amt Keppel');
   SET @real_org=LAST_INSERT_ID();
@@ -39,17 +47,27 @@ demo_org_id=$("${mysql[@]}" --execute="SELECT organization_id FROM users WHERE e
       }
   }'
 
+# Szenario: Anmeldung der Demo-Rollen
+# Gegeben: Die Demo-Konten sind eingerichtet.
+# Wenn: Jede vorgesehene Rolle meldet sich mit dem Demo-Kennwort an.
+# Dann: Alle Anmeldungen liefern HTTP 200.
 for email in wehrleitung leitung.mitte leitung.nord fuehrung.mitte fuehrung.nord fuehrung.springer; do
   [[ "$("${compose[@]}" exec -T web curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
     --header 'Content-Type: application/json' --data "{\"email\":\"$email@demo.local\",\"password\":\"Demo-Feuerwehr-2026!\"}" \
     https://localhost/api/login)" == 200 ]]
 done
 
-# Fake-DIVERA weist schreibende externe Aufrufe auch im Demo-Profil zurück.
+# Szenario: Fake-DIVERA bleibt nur lesend
+# Gegeben: Der lokale Fake läuft im Demo-Profil.
+# Wenn: Ein Test sendet einen schreibenden POST statt GET.
+# Dann: Der Fake lehnt den Aufruf mit HTTP 405 ab.
 [[ "$("${compose[@]}" exec -T web curl --silent --output /dev/null --write-out '%{http_code}' --request POST \
   'http://divera:8090/api/v2/alarms?accesskey=demo-local-mitte')" == 405 ]]
 
-# Wehrführung kann alle drei vorkonfigurierten Demo-Einheiten gegen den lokalen Fake synchronisieren.
+# Szenario: Alle Demo-Einheiten gegen den Fake abfragen
+# Gegeben: Drei Demo-Einheiten haben eigene vorbereitete Schlüssel.
+# Wenn: Die Wehrführung meldet sich an und ruft die Alarmzusammenfassung jeder Einheit ab.
+# Dann: Alle drei Abfragen gegen den lokalen Fake sind erfolgreich.
 [[ "$("${compose[@]}" exec -T web curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
   --cookie-jar /tmp/wehr-demo-cookie --header 'Content-Type: application/json' \
   --data '{"email":"wehrleitung@demo.local","password":"Demo-Feuerwehr-2026!"}' \
@@ -64,7 +82,10 @@ for unit_id in "${demo_unit_ids[@]}"; do
   fi
 done
 
-# Einzelimport und zweimalige Gesamtsynchronisation bleiben ohne Bestandsverlust oder Duplikate.
+# Szenario: Wiederholter Demo-Abgleich
+# Gegeben: Die Demo-Wehr hat drei konfigurierte Einheiten.
+# Wenn: Die Wehrführung importiert einen Alarm einzeln und gleicht jede Einheit zweimal vollständig ab.
+# Dann: Einzelimport und zweimalige Gesamtsynchronisation bleiben ohne Bestandsverlust oder Duplikate.
 "${compose[@]}" exec -T web curl --insecure --silent --fail --cookie /tmp/wehr-demo-cookie \
   --header 'Content-Type: application/json' --data '{"id":"demo-live-mitte"}' \
   "https://localhost/api/units/$mitte_id/divera/import" >/dev/null
@@ -86,7 +107,10 @@ done
   --cookie-jar /tmp/daniel-demo-cookie --header 'Content-Type: application/json' \
   --data '{"email":"fuehrung.springer@demo.local","password":"Demo-Feuerwehr-2026!"}' \
   https://localhost/api/login)" == 200 ]]
-# Native Zuordnungslisten erhalten die sichtbaren Verfasser, ohne fremde Berichtsinhalte freizugeben.
+# Szenario: Sichtbare Verfasser ohne Berichtsinhalte
+# Gegeben: Eine Führungskraft aus mehreren Einheiten ist angemeldet.
+# Wenn: Sie ruft die Einsatzliste und nicht zugängliche Berichte ab.
+# Dann: Native Zuordnungslisten erhalten die sichtbaren Verfasser, ohne fremde Berichtsinhalte freizugeben.
 "${compose[@]}" exec -T web curl --insecure --silent --fail --cookie /tmp/daniel-demo-cookie https://localhost/api/incidents |
   "${compose[@]}" exec -T web php -r '
     $incidents=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
@@ -106,7 +130,10 @@ demo_015_id=$("${mysql[@]}" --execute="SELECT id FROM incidents WHERE foreign_id
 [[ "$("${compose[@]}" exec -T web curl --insecure --silent --fail --cookie /tmp/daniel-demo-cookie \
   "https://localhost/api/incidents/$demo_015_id/reports")" == '[]' ]]
 
-# Ein ausgefallener Fake-DIVERA-Dienst liefert einen konkreten, aber schlüsselfreien Verbindungsfehler.
+# Szenario: Ausfall des Demo-DIVERA-Dienstes
+# Gegeben: Die Wehrführung hat bereits erfolgreich auf den Fake zugegriffen.
+# Wenn: Der Fake-Dienst wird gestoppt und erneut abgefragt.
+# Dann: Ein ausgefallener Fake-DIVERA-Dienst liefert einen konkreten, aber schlüsselfreien Verbindungsfehler.
 "${compose[@]}" stop divera >/dev/null
 "${compose[@]}" exec -T web curl --insecure --silent --cookie /tmp/wehr-demo-cookie \
   "https://localhost/api/units/$mitte_id/divera?summary=1" |

@@ -83,7 +83,10 @@ export async function checkUiLifecycle(browser, coverage) {
     return {page, calls, handlers, hold, settle, close};
   }
 
-  // Alte Ansichten dürfen weder DOM, URL, Fokus noch Fehlermeldungen einer neueren Navigation ändern.
+  // Szenario: Verspätete Antwort einer verlassenen Ansicht
+  // Gegeben: Ein Aufruf für Einsatz, Verwaltung oder System ist noch offen.
+  // Wenn: Die Navigation wechselt zu den Ressourcen und erst danach trifft die alte Antwort ein.
+  // Dann: Alte Ansichten dürfen weder DOM, URL, Fokus noch Fehlermeldungen einer neueren Navigation ändern.
   for (const [view, path] of [['incident', '/api/incidents/1/reports'], ['admin', '/api/users'], ['system', '/api/system']]) {
     for (const failed of [false, true]) {
       const test = await open(), {page} = test, old = test.hold(path);
@@ -101,7 +104,10 @@ export async function checkUiLifecycle(browser, coverage) {
     }
   }
 
-  // Auch zwei Einsätze in umgekehrter Antwortreihenfolge bleiben beim zuletzt gewählten Einsatz.
+  // Szenario: Verspätete Antwort eines zuvor geöffneten Einsatzes
+  // Gegeben: Die Daten für Einsatz 1 lassen auf sich warten.
+  // Wenn: Einsatz 2 wird zuerst angezeigt, dann trifft die Antwort für Einsatz 1 ein.
+  // Dann: Auch zwei Einsätze in umgekehrter Antwortreihenfolge bleiben beim zuletzt gewählten Einsatz.
   {
     const test = await open(), {page} = test, old = test.hold('/api/incidents/1/reports');
     const pending = page.evaluate(() => navigate('incident', 1));
@@ -114,7 +120,10 @@ export async function checkUiLifecycle(browser, coverage) {
     await test.close();
   }
 
-  // Übungsänderungen bewahren dieselben Formular- und Besatzungsknoten; nur die eigene Einsatzrevision steigt.
+  // Szenario: Übungskennzeichnung bei offenen Formularen
+  // Gegeben: Ein Einheits- oder Gesamtbericht enthält ungespeicherte Eingaben.
+  // Wenn: Die Wehrführung markiert denselben Einsatz als Übung.
+  // Dann: Formularidentität und Eingaben bleiben erhalten; die eigene Einsatzrevision erhöht sich, ohne die Einsatzliste neu zu laden.
   for (const id of [1, 2]) {
     const test = await open(), {page, calls, handlers} = test;
     await page.evaluate(id => navigate('incident', id), id);
@@ -139,6 +148,10 @@ export async function checkUiLifecycle(browser, coverage) {
     assert.equal(await page.evaluate(() => currentIncident.revision), 5);
     assert.equal(calls.filter(call => call.path === '/api/incidents').length, 1);
     if (id === 1) {
+      // Szenario: Besatzungsziele ohne erneuten Ressourcenabruf
+      // Gegeben: Die Ressourcen für den Einheitsbericht sind geladen und die Besatzung ist ohne Fahrzeug zugeordnet.
+      // Wenn: Die Wehrführung wählt „Vor Ort“ und ordnet die Person anschließend einem Zusatzfahrzeug zu.
+      // Dann: Fokus und Zuordnung stimmen; es wird kein weiterer Ressourcenabruf ausgelöst.
       assert.deepEqual(await page.evaluate(() => selectedCrew('#reportCrew')), [{memberId: 1, name: 'Mitglied', vehicle: '', target: 'without_vehicle', role: 'besatzung'}]);
       await page.locator('[data-member]').selectOption('on-scene');
       assert.deepEqual(await page.evaluate(() => selectedCrew('#reportCrew')), [{memberId: 1, name: 'Mitglied', vehicle: '', target: 'on_scene', role: 'besatzung'}]);
@@ -148,6 +161,10 @@ export async function checkUiLifecycle(browser, coverage) {
       await page.locator('[data-member]').selectOption('vehicle-1-besatzung');
       assert.equal(calls.filter(call => call.path.endsWith('/resources')).length, requests, 'Zusatzfahrzeuge verwenden bereits geladene Ressourcen ohne Antwort-Rennen');
       assert.deepEqual((await page.evaluate(() => selectedCrew('#reportCrew')))[0], {memberId: 1, name: 'Mitglied', vehicle: 'Zusatzfahrzeug', target: 'vehicle', role: 'besatzung'});
+      // Szenario: Besatzung während eines Einheitenwechsels
+      // Gegeben: Das Berichtsformular zeigt die Besatzung der bisherigen Einheit.
+      // Wenn: Eine andere Einheit wird ausgewählt und ihre Ressourcen laden verzögert.
+      // Dann: Besatzung und Speichern bleiben bis zur neuen Antwort gesperrt.
       const slow = test.hold('/api/units/2/resources');
       await page.locator('#reportUnit').selectOption('2');
       await slow.received;
@@ -156,6 +173,10 @@ export async function checkUiLifecycle(browser, coverage) {
       slow.release({json: {members: [], vehicles: []}});
       await page.waitForFunction(() => !document.querySelector('#reportCrew').inert);
     } else {
+      // Szenario: Gesamtberichtskonflikt nach Übungskennzeichnung
+      // Gegeben: Der offene Gesamtbericht hat eine eigene erhöhte Einsatzrevision und unveränderte Quellrevisionen.
+      // Wenn: Der Speicherversuch erhält HTTP 409.
+      // Dann: Der Request enthält die erwarteten Revisionen und der ungespeicherte Text bleibt im Formular.
       handlers.set('PUT /api/incidents/2/consolidation', route => route.fulfill({status: 409, json: {error: 'Stand veraltet'}}));
       await page.locator('#consolidate button').click();
       await page.getByRole('alert').waitFor();
@@ -167,7 +188,10 @@ export async function checkUiLifecycle(browser, coverage) {
     await test.close();
   }
 
-  // Ein Einheitenwechsel erlaubt keinen zweiten DIVERA-Schreibvorgang, solange der erste noch läuft.
+  // Szenario: Nur ein laufender DIVERA-Import
+  // Gegeben: Ein Import der ersten Einheit ist noch nicht beantwortet.
+  // Wenn: Die Auswahl wechselt hin und zurück, dann wird derselbe Import erneut ausgelöst.
+  // Dann: Ein Einheitenwechsel erlaubt keinen zweiten DIVERA-Schreibvorgang, solange der erste noch läuft.
   {
     const test = await open(), {page, calls} = test;
     await page.evaluate(() => navigate('divera'));
@@ -185,7 +209,10 @@ export async function checkUiLifecycle(browser, coverage) {
     await test.close();
   }
 
-  // Einheitenwechsel entwertet alte DIVERA-Antworten; ein fehlgeschlagener Import bleibt ausdrücklich wiederholbar.
+  // Szenario: DIVERA-Antworten nach Einheitenwechsel und Importfehler
+  // Gegeben: Die Abfrage der ersten Einheit ist noch offen.
+  // Wenn: Der Benutzer wechselt die Einheit, der Import scheitert und er versucht ihn erneut.
+  // Dann: Der alte Fehler bleibt verborgen; der Import ist wiederholbar und sein Erfolg samt Warnung sichtbar.
   {
     const test = await open(), {page, calls} = test;
     await page.evaluate(() => navigate('divera'));
@@ -214,7 +241,10 @@ export async function checkUiLifecycle(browser, coverage) {
     await test.close();
   }
 
-  // Teilerfolg samt Warnung ist vor dem Nachladen sichtbar und wandert nicht in eine andere Ansicht.
+  // Szenario: DIVERA-Teilerfolg vor dem Neuladen
+  // Gegeben: Die Synchronisation liefert ein Ergebnis mit Mailwarnung und der Folgeabruf wartet.
+  // Wenn: Die Synchronisation endet und die Ansicht wird vor der Folgeantwort verlassen.
+  // Dann: Teilerfolg samt Warnung ist vor dem Nachladen sichtbar und wandert nicht in eine andere Ansicht.
   {
     const test = await open(), {page, handlers} = test;
     await page.evaluate(() => navigate('divera'));
@@ -235,7 +265,10 @@ export async function checkUiLifecycle(browser, coverage) {
     await test.close();
   }
 
-  // Verlassene Formulare zeigen keine späten Schreibfehler und starten keinen anschließenden Neuaufbau.
+  // Szenario: Verspäteter Fehler eines verlassenen Formulars
+  // Gegeben: Die Verwaltung wartet auf das Speichern einer neuen Einheit.
+  // Wenn: Die Navigation wechselt zu den Ressourcen, bevor ein Fehler zurückkommt.
+  // Dann: Verlassene Formulare zeigen keine späten Schreibfehler und starten keinen anschließenden Neuaufbau.
   {
     const test = await open(), {page, calls} = test;
     await page.evaluate(() => navigate('admin'));
@@ -252,7 +285,10 @@ export async function checkUiLifecycle(browser, coverage) {
     await test.close();
   }
 
-  // Ein alter Ressourcenfehler darf nicht unter der inzwischen ausgewählten Einheit erscheinen.
+  // Szenario: Veralteter Ressourcenfehler nach Einheitenwechsel
+  // Gegeben: Der Ressourcenabruf der ersten Einheit ist verzögert.
+  // Wenn: Nach Auswahl der zweiten Einheit scheitert der alte Abruf.
+  // Dann: Ein alter Ressourcenfehler darf nicht unter der inzwischen ausgewählten Einheit erscheinen.
   {
     const test = await open(), {page} = test, old = test.hold('/api/units/1/resources');
     await page.evaluate(() => navigate('resources'));
@@ -266,7 +302,10 @@ export async function checkUiLifecycle(browser, coverage) {
     await test.close();
   }
 
-  // Eine Antwort aus einem geschlossenen Dialog verändert keinen inzwischen neu geöffneten Dialog.
+  // Szenario: Alter Fehler nach erneutem Öffnen eines Dialogs
+  // Gegeben: Eine kommentierte Rückgabe wartet auf die Serverantwort.
+  // Wenn: Der Dialog wird geschlossen und mit einem neuen Kommentar geöffnet, bevor der alte Fehler eintrifft.
+  // Dann: Eine Antwort aus einem geschlossenen Dialog verändert keinen inzwischen neu geöffneten Dialog.
   {
     const test = await open(), {page} = test;
     await page.evaluate(() => navigate('incident', 2));
@@ -286,7 +325,10 @@ export async function checkUiLifecycle(browser, coverage) {
     await test.close();
   }
 
-  // Auch ohne ursprünglich offenen Dialog darf ein alter Refresh keinen neuen Dialog oder dessen Ansicht verändern.
+  // Szenario: Veralteter Refresh nach Öffnen eines Dialogs
+  // Gegeben: Die Einsatzansicht lädt ohne offenen Dialog nach.
+  // Wenn: Vor dem Eintreffen der Antwort wird ein Rückgabedialog geöffnet und ausgefüllt.
+  // Dann: Auch ohne ursprünglich offenen Dialog darf ein alter Refresh keinen neuen Dialog oder dessen Ansicht verändern.
   for (const path of ['/api/incidents', '/api/incidents/2/reports']) {
     for (const failed of [false, true]) {
       const test = await open(), {page} = test;
@@ -314,7 +356,10 @@ export async function checkUiLifecycle(browser, coverage) {
     }
   }
 
-  // Ein sichtbarer Dialogfehler verändert nicht die Formularidentität und erlaubt einen bewussten erneuten Versuch.
+  // Szenario: Bewusste Wiederholung nach Dialogfehler
+  // Gegeben: Ein offener Rückgabedialog enthält einen Kommentar.
+  // Wenn: Der erste Schreibversuch scheitert und der Benutzer wiederholt ihn bewusst.
+  // Dann: Ein sichtbarer Dialogfehler verändert nicht die Formularidentität und erlaubt einen bewussten erneuten Versuch.
   {
     const test = await open(), {page, handlers, calls} = test;
     await page.evaluate(() => navigate('incident', 2));
@@ -336,7 +381,10 @@ export async function checkUiLifecycle(browser, coverage) {
     await test.close();
   }
 
-  // Nach erfolgreichem Schreiben und bewusstem Dialogschluss bleibt ein Nachladefehler in der Hauptansicht sichtbar.
+  // Szenario: Nachladefehler nach erfolgreicher Rückgabe
+  // Gegeben: Die Rückgabe ist gespeichert und der Dialog wurde geschlossen.
+  // Wenn: Das Nachladen der Einsatzliste scheitert.
+  // Dann: Nach erfolgreichem Schreiben und bewusstem Dialogschluss bleibt ein Nachladefehler in der Hauptansicht sichtbar.
   {
     const test = await open(), {page} = test;
     await page.evaluate(() => navigate('incident', 2));
@@ -354,7 +402,10 @@ export async function checkUiLifecycle(browser, coverage) {
     await test.close();
   }
 
-  // Workflow-Mailwarnungen bleiben nach dem bewusst abgeschlossenen Dialog beim zugehörigen Einsatz sichtbar.
+  // Szenario: Rückgabe mit Mailwarnung
+  // Gegeben: Der geöffnete Rückgabedialog enthält einen Kommentar.
+  // Wenn: Der Server speichert die Rückgabe mit einer Benachrichtigungswarnung.
+  // Dann: Workflow-Mailwarnungen bleiben nach dem bewusst abgeschlossenen Dialog beim zugehörigen Einsatz sichtbar.
   {
     const test = await open(), {page, handlers} = test;
     await page.evaluate(() => navigate('incident', 2));
@@ -369,7 +420,10 @@ export async function checkUiLifecycle(browser, coverage) {
     await test.close();
   }
 
-  // Ein 409 bei der Übungsänderung lässt Formular, Kennzeichnung und geladene Revision unverändert.
+  // Szenario: Konflikt bei Übungskennzeichnung
+  // Gegeben: Der offene Gesamtbericht enthält ungespeicherten Text.
+  // Wenn: Eine Übungsänderung scheitert mit HTTP 409.
+  // Dann: Ein 409 bei der Übungsänderung lässt Formular, Kennzeichnung und geladene Revision unverändert.
   {
     const test = await open(), {page, handlers} = test;
     await page.evaluate(() => navigate('incident', 2));
@@ -383,7 +437,10 @@ export async function checkUiLifecycle(browser, coverage) {
     await test.close();
   }
 
-  // Eine Synchronisationswarnung aus der alten Sitzung darf nach Abmelden und erneutem Anmelden nicht erscheinen.
+  // Szenario: Alte Warnung nach Sitzungswechsel
+  // Gegeben: Eine DIVERA-Synchronisation wartet auf ihre Antwort.
+  // Wenn: Der Benutzer meldet sich ab, ein anderer meldet sich an und erst dann kommt die Warnung zurück.
+  // Dann: Eine Synchronisationswarnung aus der alten Sitzung darf nach Abmelden und erneutem Anmelden nicht erscheinen.
   {
     const test = await open(), {page} = test;
     await page.evaluate(() => navigate('divera'));

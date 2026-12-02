@@ -65,6 +65,10 @@ async function captureIncident(page, prefix) {
   await page.screenshot({path: `${output}/${prefix}-einsatzdetail.png`, fullPage: true});
 }
 
+// Szenario: Rollenabhängiger Standardfilter
+// Gegeben: Eine Demo-Rolle ist neu angemeldet und hat noch keine eigene Filterauswahl.
+// Wenn: Sie öffnet die Einsatzübersicht.
+// Dann: Führungskräfte sehen „Bericht erforderlich“; Einheits- und Wehrführungen sehen alle Status.
 async function checkIncidentFilter(page, prefix) {
   const filter = page.getByLabel('Status filtern');
   if (prefix !== '10-fuehrungskraft') {
@@ -76,6 +80,10 @@ async function checkIncidentFilter(page, prefix) {
   assert(response.ok());
   const user = await response.json();
   const key = `incidentStatusFilter:${user.id}:fuehrungskraft`;
+  // Szenario: Einmalige Migration des Einsatzfilters
+  // Gegeben: Eine Führungskraft hat vor der Umstellung „Alle Status“ oder einen anderen Status gespeichert.
+  // Wenn: Sie lädt die Einsatzübersicht neu.
+  // Dann: Nur die alte Alle-Auswahl wird umgestellt; die sichtbaren Einsätze entsprechen dem Filter.
   for (const {previous, expected} of [
     {previous: '', expected: 'report_required'},
     {previous: 'submitted', expected: 'submitted'}
@@ -88,6 +96,10 @@ async function checkIncidentFilter(page, prefix) {
     assert.equal(await filter.inputValue(), expected);
     assert.equal(await page.locator(`[data-incident-status]:not([hidden]):not([data-incident-status="${expected}"])`).count(), 0);
   }
+  // Szenario: Bewusst gewählter Alle-Filter
+  // Gegeben: Die Umstellung der früheren Filterauswahl wurde bereits durchgeführt.
+  // Wenn: Die Führungskraft wählt „Alle Status“ und lädt neu.
+  // Dann: Die Auswahl bleibt erhalten und kein Einsatz wird durch den Statusfilter ausgeblendet.
   await filter.selectOption('');
   await page.reload({waitUntil: 'networkidle'});
   assert.equal(await filter.inputValue(), '');
@@ -95,6 +107,10 @@ async function checkIncidentFilter(page, prefix) {
   await filter.selectOption('report_required');
 }
 
+// Szenario: Voreinstellung der Berichtszeiten
+// Gegeben: Ein Demo-Einsatz benötigt noch einen Bericht der eigenen Einheit.
+// Wenn: Die Führungskraft öffnet das Formular für einen neuen Bericht.
+// Dann: Die lokale Alarmierung bleibt unverändert; drei getrennte Datumsfelder sind vorbelegt und die Uhrzeiten leer.
 async function checkReportDates(page) {
   const response = await page.request.get(`${baseUrl}/api/incidents`);
   assert(response.ok());
@@ -111,6 +127,10 @@ async function checkReportDates(page) {
     assert.equal(await form.locator(`[name=${name}Date]`).inputValue(), day);
     assert.equal(await form.locator(`[name=${name}]`).inputValue(), '');
   }
+  // Szenario: Datumsfelder unabhängig ändern
+  // Gegeben: Der neue Bericht zeigt den Alarmtag als Datum für alle drei Zeitangaben.
+  // Wenn: Die Führungskraft ändert Ausrücke- und Enddatum unabhängig und gibt nur eine Endzeit ein.
+  // Dann: Andere Felder bleiben erhalten; die Nutzlast enthält den richtigen ISO-Zeitpunkt und keine erfundenen Zeiten.
   await form.locator('[name=departedAtDate]').fill('2027-01-02');
   await form.locator('[name=endedAtDate]').fill('2027-01-03');
   await form.locator('[name=endedAt]').fill('12:30');
@@ -129,6 +149,10 @@ async function checkReportDates(page) {
 let complete = false;
 try {
   await checkUiLifecycle(browser, coverage);
+  // Szenario: Fehlerfreie Anmeldeseite
+  // Gegeben: Das isolierte Demo-System ist bereit und kein Benutzer ist angemeldet.
+  // Wenn: Ein neuer Browserkontext öffnet die Startseite.
+  // Dann: Die Anmeldung ist sichtbar, lässt sich als Screenshot erfassen und erzeugt keinen unbehandelten Browserfehler.
   const loginSession = await openSession();
   const loginPage = loginSession.page;
   await loginPage.getByRole('heading', {name: 'Anmelden'}).waitFor();
@@ -169,6 +193,10 @@ try {
     }
   ];
 
+  // Szenario: Hauptansichten und Einsatzdetails pro Rolle
+  // Gegeben: Die Demo-Daten bieten je ein Konto für Führungskraft, Einheits- und Wehrführung.
+  // Wenn: Jede Rolle öffnet ihre erwarteten Hauptansichten und einen Einsatz.
+  // Dann: Die Ansichten werden vollständig angezeigt, als Screenshots erfasst und bleiben frei von unbehandelten Browserfehlern.
   for (const role of roles) {
     const session = await login(role.email);
     const {page} = session;

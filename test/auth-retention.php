@@ -4,6 +4,10 @@ declare(strict_types=1);
 require __DIR__ . '/../constants.php';
 require __DIR__ . '/../support.php';
 
+// Szenario: Grenzen der Anmeldebereinigung
+// Gegeben: Die Anwendung konfiguriert Aufbewahrung, Intervall und Batchgröße zentral.
+// Wenn: Der Bereinigungstest liest diese Werte.
+// Dann: Die Grenzen betragen 90 Tage, eine Stunde und 500 Einträge je Tabelle.
 assert(LOGIN_HISTORY_RETENTION_DAYS === 90);
 assert(AUTH_CLEANUP_INTERVAL_SECONDS === 3600);
 assert(AUTH_CLEANUP_BATCH_SIZE === 500);
@@ -48,7 +52,10 @@ try {
         query('UPDATE auth_cleanup_state SET last_run_at=? WHERE id=1', [$times['due']]);
     });
 
-    // Every table loses at most 500 oldest rows, across both test organizations.
+    // Szenario: Erster Bereinigungsbatch über beide Mandanten
+    // Gegeben: Zwei Mandanten haben abgelaufene Daten; die letzte Bereinigung liegt eine Stunde zurück.
+    // Wenn: Die Bereinigung läuft unter einer von UTC abweichenden Sitzungszeitzone.
+    // Dann: Je Tabelle verschwinden höchstens die 500 ältesten Einträge; der Laufzeitpunkt wird in UTC gespeichert.
     cleanupAuthenticationData();
     assert((int)one('SELECT COUNT(*) AS n FROM sessions WHERE user_id IN (?,?)', $users)['n'] === 2);
     assert((int)one('SELECT COUNT(*) AS n FROM login_history WHERE user_id IN (?,?)', $users)['n'] === 3);
@@ -56,14 +63,20 @@ try {
     assert(one('SELECT id FROM login_history WHERE user_id=? AND logged_in_at=?', [$users[0], $times['old_login']]) !== null);
     assert(one('SELECT last_run_at FROM auth_cleanup_state WHERE id=1')['last_run_at'] === $times['now']);
 
-    // Repeated requests and a run 3599 seconds ago cannot consume another batch.
+    // Szenario: Stundendrossel für wiederholte Requests
+    // Gegeben: Ein erster Batch hat noch bereinigbare Einträge gelassen.
+    // Wenn: Weitere Aufrufe erfolgen sofort und 3.599 Sekunden nach dem letzten Lauf.
+    // Dann: Die Eintragszahlen bleiben unverändert.
     cleanupAuthenticationData();
     query('UPDATE auth_cleanup_state SET last_run_at=UTC_TIMESTAMP()-INTERVAL 3599 SECOND WHERE id=1');
     cleanupAuthenticationData();
     assert((int)one('SELECT COUNT(*) AS n FROM sessions WHERE user_id IN (?,?)', $users)['n'] === 2);
     assert((int)one('SELECT COUNT(*) AS n FROM login_history WHERE user_id IN (?,?)', $users)['n'] === 3);
 
-    // A competing worker skips the locked singleton without waiting or deleting.
+    // Szenario: Parallel laufende Bereinigung
+    // Gegeben: Die fällige Steuerzeile wird von einem anderen Worker gesperrt.
+    // Wenn: Ein zweiter Worker versucht die Bereinigung.
+    // Dann: Der zweite Worker überspringt den Lauf ohne Warten oder Löschung und lässt den Zeitstempel unverändert.
     query('UPDATE auth_cleanup_state SET last_run_at=? WHERE id=1', [$times['due']]);
     $config = config();
     $lock = new PDO($config['dsn'], $config['user'], $config['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
@@ -81,7 +94,10 @@ try {
     assert(one('SELECT last_run_at FROM auth_cleanup_state WHERE id=1')['last_run_at'] === $times['due']);
     $lock->rollBack();
 
-    // A failure in the second delete rolls back the first delete and the run marker.
+    // Szenario: Atomare Bereinigung
+    // Gegeben: Ein Trigger lässt die zweite Löschung scheitern.
+    // Wenn: Die Bereinigung beginnt mit der fälligen Steuerzeile.
+    // Dann: Die erste Löschung und der Laufzeitpunkt werden zurückgerollt, der Fehler bleibt sichtbar.
     db()->exec("CREATE TRIGGER auth_cleanup_test_failure BEFORE DELETE ON login_history
         FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='cleanup-test'");
     $failureTrigger = true;
@@ -97,7 +113,10 @@ try {
     db()->exec('DROP TRIGGER auth_cleanup_test_failure');
     $failureTrigger = false;
 
-    // Exactly one hour is due; expired sessions are removed, exactly 90 days remain.
+    // Szenario: Genau eine Stunde und 90 Tage
+    // Gegeben: Der letzte Lauf liegt genau eine Stunde zurück; Daten liegen auf beiden Seiten der UTC-Grenzen.
+    // Wenn: Die Bereinigung läuft erneut.
+    // Dann: Sitzungen am Ablaufzeitpunkt und Logins älter als 90 Tage entfallen; Logins genau auf der Grenze, gültige Sitzungen, Links und Mandanten bleiben.
     cleanupAuthenticationData();
     assert(one('SELECT token FROM sessions WHERE token=?', [hash('sha256', 'cleanup-boundary')]) === null);
     assert(one('SELECT token FROM sessions WHERE token=?', [hash('sha256', 'cleanup-valid')]) !== null);
@@ -107,7 +126,10 @@ try {
     assert((int)one('SELECT COUNT(*) AS n FROM password_resets WHERE user_id IN (?,?)', $users)['n'] === 2);
     assert((int)one('SELECT COUNT(*) AS n FROM organizations WHERE id IN (?,?)', $organizations)['n'] === 2);
 
-    // Missing state is an explicit error rather than permanently skipped maintenance.
+    // Szenario: Fehlender Bereinigungszustand
+    // Gegeben: Die Steuerzeile fehlt.
+    // Wenn: Ein Aufruf versucht zu bereinigen.
+    // Dann: Der fehlende Zustand führt zu HTTP 503 statt unbemerktem Überspringen.
     query('DELETE FROM auth_cleanup_state WHERE id=1');
     try {
         cleanupAuthenticationData();
