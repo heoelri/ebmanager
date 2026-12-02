@@ -16,7 +16,10 @@ for _ in {1..60}; do
 done
 "${compose[@]}" exec -T db mysql --host=127.0.0.1 --user=root -ptest-password einsatzberichte --execute="SELECT 1" >/dev/null
 
-# Eine Altinstallation erhält Workflow, Stammdaten, Revisionen, Snapshots, Soft-Delete, Übungskennzeichnung, Bereinigungszustand, Berichtseinschränkung und Besatzungszielart genau einmal.
+# Szenario: Altinstallation wiederholt migrieren
+# Gegeben: Eine Testdatenbank bildet ein Altschema mit vorhandenen Berichten, Ressourcen und alten Anmeldedaten ab.
+# Wenn: Die Datenbank wird migriert; anschließend wird der Migrationsdienst erneut gestartet.
+# Dann: Eine Altinstallation erhält Workflow, Stammdaten, Revisionen, Snapshots, Soft-Delete, Übungskennzeichnung, Bereinigungszustand, Berichtseinschränkung und Besatzungszielart genau einmal.
 if [[ "$("${compose[@]}" exec -T db mysql --user=root -ptest-password --batch --skip-column-names einsatzberichte \
   --execute="SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='report_crew' AND column_name='target_type'")" == 1 ]]; then
   "${compose[@]}" exec -T db mysql --user=root -ptest-password einsatzberichte \
@@ -71,7 +74,10 @@ fi
   INSERT INTO login_history(user_id,logged_in_at) VALUES(10,'2000-01-01 00:00:00');
   INSERT INTO sessions(token,user_id,expires_at) VALUES(SHA2('migration-auth-retention',256),10,'2000-01-01 00:00:00');"
 "${compose[@]}" run --rm migrate
-# Der Snapshot-Backfill erhöht Bestandsrevisionen einmal; spätere Stammdatenänderungen dürfen weder Namen noch Revisionen zurücksetzen.
+# Szenario: Historische Snapshots bei erneutem Start
+# Gegeben: Ein erster Lauf hat Berichts- und Einsatzdaten historisiert.
+# Wenn: Namen und Revisionen werden zwischen den Läufen geändert und der Dienst erneut gestartet.
+# Dann: Der Snapshot-Backfill erhöht Bestandsrevisionen einmal; spätere Stammdatenänderungen dürfen weder Namen noch Revisionen zurücksetzen.
 "${compose[@]}" exec -T db mysql --default-character-set=utf8mb4 --user=root -ptest-password einsatzberichte --execute="
   UPDATE reports SET revision=7 WHERE id=10;
   UPDATE incidents SET revision=9 WHERE id=10;
@@ -112,7 +118,10 @@ result="$("${compose[@]}" exec -T db mysql --user=root -ptest-password --batch -
   )")"
 test "$result" = '1|1|author_draft,unit_review,wehr_review,wehr_review|4|1|1|1|1|1|1|7,2,2,2|9,2,2,2|1|1|1:0|1|1|1|1|0|1|1|1|1|vehicle,without_vehicle'
 
-# Migration 008 wird genau einmal vermerkt und initialisiert die erste Bereinigung samt zeitgeordnetem Index ohne Datenlöschung.
+# Szenario: Bereinigungszustand nach Migration 008
+# Gegeben: Die Altinstallation enthält abgelaufene Sitzungen und alte Anmeldungen.
+# Wenn: Migration 008 wird ausgeführt und der Dienst erneut gestartet.
+# Dann: Migration 008 wird genau einmal vermerkt und initialisiert die erste Bereinigung samt zeitgeordnetem Index ohne Datenlöschung.
 test "$("${compose[@]}" exec -T db mysql --user=root -ptest-password --batch --skip-column-names einsatzberichte --execute="
   SELECT CONCAT(
     (SELECT COUNT(*) FROM schema_migrations WHERE name='008-auth-retention.sql'),'|',
@@ -123,7 +132,10 @@ test "$("${compose[@]}" exec -T db mysql --user=root -ptest-password --batch --s
     (SELECT COUNT(*) FROM sessions WHERE user_id=10 AND expires_at='2000-01-01 00:00:00')
   )")" = '1|1:1970-01-01 00:00:00|logged_in_at,id|1|1'
 
-# Migration 005 bewahrt heutige Namen, synchronisiert Zusammenfassungen und übernimmt keine Namen aus Fremdmandanten.
+# Szenario: Mandantengerechter Snapshot-Backfill
+# Gegeben: Die Altdaten enthalten eigene und mandantenfremde Namen.
+# Wenn: Migration 005 übernimmt historische Berichtsdaten.
+# Dann: Migration 005 bewahrt heutige Namen, synchronisiert Zusammenfassungen und übernimmt keine Namen aus Fremdmandanten.
 test "$("${compose[@]}" exec -T db mysql --default-character-set=utf8mb4 --user=root -ptest-password --batch --skip-column-names einsatzberichte --execute="
   SELECT CONCAT(
     (SELECT COUNT(*) FROM schema_migrations WHERE name='005-historical-report-snapshots.sql'),'|',
@@ -134,17 +146,26 @@ test "$("${compose[@]}" exec -T db mysql --default-character-set=utf8mb4 --user=
     (SELECT member_name='' FROM report_crew WHERE report_id=10 AND member_id=11)
   )")" = '1|4|Führungskraft|Historisches Mitglied|Historisches Mitglied|1'
 
-# Migration 002 stellt keine historische Einheitszuordnung über Mandantengrenzen hinweg her.
+# Szenario: Keine fremde Einheitszuordnung durch Migration 002
+# Gegeben: Ein zuvor verwendetes Mitglied gehört einem anderen Mandanten.
+# Wenn: Migration 002 füllt historische Zuordnungen nach.
+# Dann: Migration 002 stellt keine historische Einheitszuordnung über Mandantengrenzen hinweg her.
 test "$("${compose[@]}" exec -T db mysql --user=root -ptest-password --batch --skip-column-names einsatzberichte \
   --execute="SELECT COUNT(*) FROM member_units WHERE member_id=11 AND unit_id=10")" = 0
 
-# Eine Wiederaufnahme nach den ADD COLUMN-Anweisungen überschreibt keine Snapshots und erhöht Revisionen nicht erneut.
+# Szenario: Wiederaufnahme nach den Spaltenänderungen
+# Gegeben: Die Snapshot-Spalten und historische Daten sind bereits vorhanden.
+# Wenn: Der Backfill-Teil von Migration 005 läuft erneut.
+# Dann: Eine Wiederaufnahme nach den ADD COLUMN-Anweisungen überschreibt keine Snapshots und erhöht Revisionen nicht erneut.
 sed -n '/^SET @previous_sql_mode=/,$p' migrations/005-historical-report-snapshots.sql |
   "${compose[@]}" exec -T db mysql --user=root -ptest-password einsatzberichte
 test "$("${compose[@]}" exec -T db mysql --default-character-set=utf8mb4 --user=root -ptest-password --batch --skip-column-names einsatzberichte \
   --execute="SELECT CONCAT(r.author_name,'|',r.personnel,'|',r.revision,'|',i.revision) FROM reports r JOIN incidents i ON i.id=r.incident_id WHERE r.id=10")" = 'Führungskraft|Historisches Mitglied|7|9'
 
-# Zu lange UTF-8-Zusammenfassungen brechen ohne Trunkierung ab und rollen den gesamten Backfill zurück, auch ohne serverseitigen Strict-Mode.
+# Szenario: Zu lange Besatzungszusammenfassung
+# Gegeben: Die alten Besatzungsnamen ergeben zusammen mehr als die zulässige UTF-8-Länge.
+# Wenn: Der Backfill läuft bei deaktiviertem Strict-Mode.
+# Dann: Zu lange UTF-8-Zusammenfassungen brechen ohne Trunkierung ab und rollen den gesamten Backfill zurück, auch ohne serverseitigen Strict-Mode.
 "${compose[@]}" exec -T db mysql --default-character-set=utf8mb4 --user=root -ptest-password einsatzberichte --execute="
   ALTER TABLE reports MODIFY author_name VARCHAR(200) NULL;
   ALTER TABLE report_crew MODIFY member_name VARCHAR(200) NULL;
@@ -168,7 +189,10 @@ test "$("${compose[@]}" exec -T db mysql --user=root -ptest-password --batch --s
     (SELECT CONCAT(report_data_frozen,':',revision) FROM incidents WHERE id=20)
   )")" = '100|1:1:Alt|0:1'
 
-# Nach fachlicher Klärung passt der vollständige Text in TEXT; der Backfill läuft ohne GROUP_CONCAT-Standardkürzung und ohne fremden Autorennamen.
+# Szenario: Vollständiger Backfill nach der Korrektur
+# Gegeben: Die Namen passen nach Korrektur zusammen in TEXT; der Autor gehört weiterhin einem fremden Mandanten.
+# Wenn: Der Backfill läuft erneut.
+# Dann: Nach fachlicher Klärung passt der vollständige Text in TEXT; der Backfill läuft ohne GROUP_CONCAT-Standardkürzung und ohne fremden Autorennamen.
 "${compose[@]}" exec -T db mysql --default-character-set=utf8mb4 --user=root -ptest-password einsatzberichte --execute="
   UPDATE members SET name=CONCAT(LPAD(id,3,'0'),REPEAT('😀',100)) WHERE id BETWEEN 101 AND 200;
   INSERT INTO users(id,organization_id,name,email,password_hash,role) VALUES(20,11,'Fremder Autor','foreign-migration@example.test','x','wehrleitung');
@@ -184,7 +208,10 @@ test "$("${compose[@]}" exec -T db mysql --user=root -ptest-password --batch --s
         OR (table_name='incidents' AND column_name='report_data_frozen')))
   )")" = '1:2:40498:101:1|1:2|3'
 
-# Alte Anwendungsschreiber ohne Namenssnapshot scheitern ausdrücklich statt unbemerkte leere Historien anzulegen.
+# Szenario: Veraltete Schreiber ohne Pflicht-Snapshots
+# Gegeben: Das migrierte Schema verlangt Autor- und Mitgliedsnamen.
+# Wenn: Alte INSERT-Anweisungen lassen die Namen aus.
+# Dann: Alte Anwendungsschreiber ohne Namenssnapshot scheitern ausdrücklich statt unbemerkte leere Historien anzulegen.
 "${compose[@]}" exec -T db mysql --user=root -ptest-password einsatzberichte --execute="
   INSERT INTO incidents(id,organization_id,title,started_at,address,message,remark,patient,caller,consolidated_text)
   VALUES(21,10,'Pflichtsnapshot','2026-01-01','','','','','','');"

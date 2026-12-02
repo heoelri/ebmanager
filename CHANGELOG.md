@@ -28,6 +28,7 @@ Alle relevanten Änderungen werden ab diesem Stand in dieser Datei dokumentiert.
 
 ### Changed
 
+- Die Testfälle verwenden einheitlich deutsche Szenario-/Gegeben-/Wenn-/Dann-Kommentare. Der Browser-Berichtsworkflow prüft zusätzlich, dass nach einer Rückgabe der Arbeitsstand sichtbar bleibt, der PDF-Export entfällt und der Arbeitsstand nach erneuter Übergabe weiterbearbeitet werden kann.
 - Die Dependabot-Updates #130, #131 und #132 werden gemeinsam geprüft: Docker verwendet PHP 8.6 für Apache und den lokalen DIVERA-Fake sowie MySQL 26.10 für Datenbank, Migrationen und Demo-Seed. Der Webspace-Deploymentumfang bleibt unverändert.
 - `public/app.js` ist einmalig lesbar formatiert (eine Anweisung pro Zeile), damit Reviews einschließlich des Copilot-Reviews die Browserlogik nicht mehr als generierte Datei überspringen. Der minifizierte Code ist vor und nach der Formatierung identisch; HTML-Template-Strings bleiben bytegleich. Quelltextprüfungen lesen Funktionen jetzt vollständig über mehrere Zeilen aus, und `.git-blame-ignore-revs` blendet den Formatierungscommit in `git blame` aus (#126).
 - Browserprüfungen und die unverändert 17 Screenshots laufen für alle Pull Requests und Pushs auf `main`, auch bei reinen Backendänderungen. Der DIVERA-Vertragscheck läuft zusätzlich bei Pull Requests mit Änderungen an API, Fake, Vertragstest oder dessen Workflow.

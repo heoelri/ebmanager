@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {summarizeBrowser, summarizePhp} from './coverage.mjs';
 
-// Coverage vereinigt Treffer über Requests/Navigationen, zählt unbesuchte Zeilen und ignoriert unerreichbaren Code.
+// Szenario: PHP-Zeilenabdeckung aus mehreren Requests
+// Gegeben: Messdaten enthalten wiederholt oder nie ausgeführte sowie unerreichbare Zeilen.
+// Wenn: Die Auswertung vereint HTTP-Coverage mehrerer Requests in beiden Reihenfolgen.
+// Dann: Treffer und fehlende Zeilen sind unabhängig von der Reihenfolge; unerreichbare Zeilen zählen nicht, leere Messdaten scheitern.
 const phpSamples = [
   {'api.php': {1: 2, 2: -1, 3: -2}, 'support.php': {8: -1}, 'constants.php': {4: 1}},
   {'api.php': {1: -1, 2: 1, 3: -2}, 'support.php': {8: -1}, 'constants.php': {4: 1}}
@@ -16,10 +19,17 @@ assert.deepEqual(summarizePhp([...phpSamples].reverse()), summarizePhp(phpSample
 assert.throws(() => summarizePhp([]), /Keine PHP-Coverage/);
 assert.throws(() => summarizePhp([{'api.php': {1: 1}}]), /Keine Coverage/);
 assert.throws(() => summarizePhp([{'api.php': {}, 'support.php': {}, 'constants.php': {}}]), /Keine ausführbaren Zeilen/);
-// Xdebug liefert positive Ausführungszähler sowie -1/-2 für unbesuchte beziehungsweise unerreichbare Zeilen.
+// Szenario: Ungültige Xdebug-Zähler
+// Gegeben: Ein PHP-Coverage-Eintrag hat einen Zähler außerhalb des erlaubten Formats.
+// Wenn: Die Coveragemessung wertet den Eintrag aus.
+// Dann: Der Zähler wird als ungültige Zeile abgelehnt.
 for (const hit of [0, -3, 1.5, '1', null]) {
   assert.throws(() => summarizePhp([{...phpSamples[0], 'api.php': {1: hit}}]), /Ungültige Xdebug-Zeile/);
 }
+// Szenario: Browser-Funktionsabdeckung nach Navigation
+// Gegeben: Mehrere Messungen treffen unterschiedliche Funktionen der Anwendung und enthalten fremde Skripte.
+// Wenn: Die Browserauswertung vereinigt die Messungen und prüft auch einen unvollständigen Lauf.
+// Dann: Nur Funktionen des Anwendungsskripts zählen, unbesuchte Funktionen werden ausgewiesen und fehlende Messdaten abgelehnt.
 const coverageSource = 'function first(){}\nasync function second(){}\nstart().catch(showError);\n';
 const coverageEntries = [
   {source: coverageSource, functions: [{functionName: 'first', ranges: [{count: 1}]}]},
@@ -40,7 +50,10 @@ const html = `${documentHtml}\n${javascript}`;
 const declaration = (name, source = javascript) => source.match(
   new RegExp(`^(?:(?:async )?function ${name}\\b|const ${name} =).*(?:\\n(?:(?=[ \\t)])|(?=\\n)).*)*(?:\\n[}\\]].*)?`, 'm')
 )?.[0];
-// Leerzeilen im Rumpf kürzen die Deklaration nicht; die folgende Top-Level-Funktion gehört nicht dazu.
+// Szenario: Deklaration mit Leerzeilen
+// Gegeben: Eine mehrzeilige Deklaration hat eine Leerzeile im Rumpf; eine zweite Funktion folgt.
+// Wenn: Der Testhelfer extrahiert die erste Deklaration.
+// Dann: Die gesamte erste und keine Zeile der zweiten Deklaration wird geliefert.
 assert.equal(
   declaration('first', 'function first(\n  a\n) {\n  one();\n\n  two();\n}\n\nfunction second() {}\n'),
   'function first(\n  a\n) {\n  one();\n\n  two();\n}'
@@ -50,7 +63,10 @@ const deployment = fs.readFileSync('.github/workflows/deploy.yml', 'utf8');
 const screenshotsWorkflow = fs.readFileSync('.github/workflows/ui-screenshots.yml', 'utf8');
 const screenshotCommentWorkflow = fs.readFileSync('.github/workflows/ui-screenshot-comment.yml', 'utf8');
 const screenshotsScript = fs.readFileSync('test/ui-screenshots.mjs', 'utf8');
-// Jede Browser-Sitzung, einschließlich der ersten Anmeldeseite, erfasst Fehler vor der Navigation und lehnt sie beim Schließen ab.
+// Szenario: Unbehandelte Browserfehler
+// Gegeben: Eine neue Browsersitzung öffnet die Anmeldeseite mit oder ohne Seitenfehler.
+// Wenn: Der gemeinsame Sitzungshelfer öffnet und schließt die Seite.
+// Dann: Jede Seite wird gemessen und geschlossen; ein Seitenfehler führt zum Fehlschlag.
 {
   const openSessionSource = screenshotsScript.match(/async function openSession[\s\S]*?(?=\nasync function login)/)?.[0];
   const closeSource = screenshotsScript.match(/async function close[\s\S]*?(?=\nasync function captureView)/)?.[0];
@@ -79,6 +95,10 @@ const testWorkflow = fs.readFileSync('.github/workflows/test.yml', 'utf8');
 const dockerfile = fs.readFileSync('Dockerfile', 'utf8');
 const compose = fs.readFileSync('compose.yaml', 'utf8');
 const htaccess = fs.readFileSync('.htaccess', 'utf8');
+// Szenario: Lokal ausgelieferte, bedienbare Oberfläche
+// Gegeben: HTML, JavaScript und CSS liegen als lokale Dateien vor.
+// Wenn: Die Assets, Ereignisbindung, Bedienelemente und DIVERA-Box werden geprüft.
+// Dann: Keine Inline-Skripte oder -Styles; Bediengröße, Fokuskontrast und der eingeklappte Importbereich sind definiert.
 assert.match(documentHtml, /<link rel="stylesheet" href="public\/styles\.css">/);
 assert.match(documentHtml, /<script src="public\/app\.js" defer><\/script>/);
 const inlineScriptTag = /<script(?![^>]*\s+src\s*=)[^>]*>/i;
@@ -99,6 +119,10 @@ assert.doesNotMatch(javascript, /<details(?=[^>]*\bid="pendingDivera")[^>]*\bope
 assert.match(javascript, /summary\.textContent = 'DIVERA Import – Prüfung läuft …'/);
 assert.match(deployment, /put "public\/styles\.css" "public\/styles\.css"/);
 assert.match(deployment, /put "public\/app\.js" "public\/app\.js"/);
+// Szenario: Browserprüfung auf Pull Requests und main
+// Gegeben: Der CI-Workflow startet den Browser gegen das interne Demo-System.
+// Wenn: Auslöser, Browser-Pin, Netz und Artefakt-Konfiguration werden gelesen.
+// Dann: Pull Requests und main-Pushs werden geprüft; Bibliothek und Container passen zusammen und die Screenshots werden als Artefakt veröffentlicht.
 assert.match(screenshotsWorkflow, /pull_request:/);
 assert.doesNotMatch(screenshotsWorkflow, /paths(?:-ignore)?:/);
 assert.match(screenshotsWorkflow, /push:\s*\n\s*branches:\s*\n\s*- main/);
@@ -110,6 +134,10 @@ assert.match(screenshotsWorkflow, /--network "\$network"/);
 assert.match(screenshotsWorkflow, /SCREENSHOT_BASE_URL=https:\/\/web/);
 assert.doesNotMatch(screenshotsWorkflow, /host\.docker\.internal/);
 assert.doesNotMatch(screenshotsWorkflow, /uploads\.github\.com|user-attachments/);
+// Szenario: Veröffentlichung der Screenshots nur für zulässige PRs
+// Gegeben: Ein separater Workflow reagiert auf fertige Screenshot-Läufe.
+// Wenn: Auslöser, Artefaktprüfung und Veröffentlichung werden überprüft.
+// Dann: Nur passende PRs desselben Repositorys erhalten validierte Bilder über unveränderliche URLs ohne User Attachments; der neue Kommentar wird vor dem alten Löschvorgang erstellt.
 assert.match(screenshotCommentWorkflow, /workflow_run:/);
 assert.doesNotMatch(screenshotCommentWorkflow, /pull_request_target|secrets\.[A-Z_]*TOKEN/);
 assert.match(screenshotCommentWorkflow, /head_repository\.full_name == github\.repository/);
@@ -136,6 +164,10 @@ assert.ok(
   'Der neue Screenshot-Kommentar muss vor dem Löschen des alten veröffentlicht werden.'
 );
 assert.doesNotMatch(screenshotCommentWorkflow, /actions\/checkout/);
+// Szenario: Screenshot-Ansichten der Rollen
+// Gegeben: Das Screenshot-Skript definiert Konten, Startansicht und Rollenansichten.
+// Wenn: Die Liste der erfassten Ansichten und Browsereinstellungen wird geprüft.
+// Dann: Anmeldung und alle rollenabhängigen Ansichten sind erfasst; Sprache und Zeitzone entsprechen der Demo.
 assert.match(screenshotsScript, /01-anmeldung\.png/);
 for (const prefix of ['10-fuehrungskraft', '20-einheitsfuehrung', '30-wehrfuehrung']) {
   assert.match(screenshotsScript, new RegExp(`prefix: '${prefix}'`));
@@ -150,6 +182,10 @@ for (const view of ['home', 'resources', 'statistics', 'admin', 'system', 'diver
 for (const account of ['fuehrung.springer', 'leitung.mitte', 'wehrleitung']) {
   assert.match(screenshotsScript, new RegExp(`${account.replace('.', '\\.')}@demo\\.local`));
 }
+// Szenario: Deployment und Build-Identität
+// Gegeben: Workflows, Dockerfile, Compose und Apache definieren den Anwendungsstart.
+// Wenn: Die Deployment-Auslöser, Build-ID und Apache-Regeln werden geprüft.
+// Dann: Der getestete Build ist nachvollziehbar und die Build-ID bleibt vor direktem Zugriff geschützt; die CSP bleibt gesetzt.
 assert.match(deployment, /workflow_dispatch:/);
 assert.match(deployment, /github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'/);
 assert.equal((deployment.match(/github\.event_name == 'workflow_dispatch' && github\.sha \|\| github\.event\.workflow_run\.head_sha/g) ?? []).length, 2);
@@ -162,6 +198,10 @@ assert.match(htaccess, /FilesMatch "\^\(\\\.build-id\|/);
 assert.match(htaccess, /Content-Security-Policy "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"/);
 assert.match(javascript, /document\.addEventListener\('click'/);
 
+// Szenario: Native JSON-Typen und lesbare HTTP-Fehler
+// Gegeben: Die API liefert native Objekte und Listen sowie fehlerhafte Typen und Antworttexte.
+// Wenn: Die Browserhelfer lesen die Antworten und validieren ihre Formen.
+// Dann: Gültige JSON-Typen bleiben erhalten, ungültige Formen und Antworttexte bleiben sichtbare Fehler mit HTTP-Status.
 const apiSource = declaration('api');
 assert(apiSource, 'API-Helfer fehlt');
 const apiTypesSource = ['apiArray', 'apiObject'].map(name => {
@@ -191,7 +231,10 @@ await assert.rejects(
 );
 assert.deepEqual(await apiFor(new Response(null, {status: 204}))('/api/empty'), {});
 
-// Konflikte behalten den HTTP-Status, nennen die Wiederherstellung und wiederholen den Schreibzugriff nicht.
+// Szenario: Konflikt beim API-Schreibzugriff
+// Gegeben: Ein Schreibzugriff erhält HTTP 409.
+// Wenn: Der API-Helfer meldet die Antwort an das aufrufende Formular.
+// Dann: Der Status und der Hinweis bleiben erhalten; die Anfrage wird nicht wiederholt.
 {
 const reportWriteSource = declaration('reportWrite');
 assert(reportWriteSource, 'Revisionierter Berichtsaufruf fehlt');
@@ -204,7 +247,10 @@ await assert.rejects(reportWrite('/api/reports/7', {revision: 3}, 'PUT'), error 
   error.status === 409 && /Eingaben bleiben unverändert geöffnet.*Kopieren.*neu laden/.test(error.message));
 assert.deepEqual(writeCalls, [{path: '/api/reports/7', method: 'PUT', data: {revision: 3}}]);
 
-// Bearbeitungs- und Rückgabedialoge senden ihre geladene Revision und bleiben bei Konflikten unverändert offen.
+// Szenario: Konflikt in Bearbeitung und Rückgabe
+// Gegeben: Ein offener Dialog enthält ungespeicherte Eingaben und eine geladene Revision.
+// Wenn: Ein Bearbeitungs- oder Rückgabeversuch scheitert mit HTTP 409.
+// Dann: Revision und Eingabe wurden gesendet; Dialog und Feldwerte bleiben unverändert.
 const editReportSource = declaration('editReport');
 const returnReportSource = declaration('returnReport');
 assert(editReportSource && returnReportSource, 'Berichtsdialoge fehlen');
@@ -244,7 +290,10 @@ for (const operation of ['edit', 'return']) {
   }
 }
 
-// Der Gesamtbericht bindet geladenen Textstand und Quellberichte, ohne beim Konflikt Formular oder Eingaben zu ersetzen.
+// Szenario: Konflikt beim Gesamtbericht
+// Gegeben: Ein offener Gesamtbericht hat einen geladenen Einsatzstand und Quellrevisionen.
+// Wenn: Die Wehrführung speichert, aber die Änderung erzeugt HTTP 409.
+// Dann: Die Revisionen werden vollständig gesendet und das Formular bleibt unverändert offen.
 const consolidationBinding = javascript.match(/if \(me\.role === 'wehrleitung' && mayConsolidate\)[\s\S]*?\n {6}\}\);/)?.[0];
 assert(consolidationBinding, 'Revisioniertes Konsolidierungsformular fehlt');
 let consolidationHandler;
@@ -259,7 +308,10 @@ assert.deepEqual(unsavedConsolidation, {text: 'Ungespeicherter Gesamttext'});
 assert.deepEqual(writeCalls.at(-1), {path: '/api/incidents/8/consolidation', method: 'PUT',
   data: {text: 'Ungespeicherter Gesamttext', revision: 12, reportVersions: [{id: 7, revision: 3}, {id: 9, revision: 5}]}});
 
-// Auch direkte Übergabeschaltflächen senden die geladene Revision und laden bei Konflikten nicht nach.
+// Szenario: Konflikt bei direkter Übergabe
+// Gegeben: Eine direkte Workflow-Aktion hat den Berichtsstand geladen.
+// Wenn: Die Übergabeantwort lautet HTTP 409.
+// Dann: Die geladene Revision wird gesendet und es wird nicht nachgeladen.
 const submitReportSource = declaration('submitReport');
 assert(submitReportSource, 'Revisionierte Übergabe fehlt');
 let submissionError;
@@ -273,6 +325,10 @@ assert.equal(submissionError.status, 409);
 assert.deepEqual(writeCalls.at(-1), {path: '/api/reports/7/submit-to-command', method: 'POST', data: {revision: 3}});
 }
 
+// Szenario: Wiederherstellungslink im Browser
+// Gegeben: Eine URL enthält einen Einladungs- oder Wiederherstellungstoken.
+// Wenn: Die Anwendung fragt den Kontext ab und behandelt gültige und ungültige Links.
+// Dann: Formular und Passwortmanager-Felder sind korrekt; bei ungültigen Links wird das Fragment entfernt und ein neuer Link angeboten.
 const resetPasswordSource = declaration('resetPassword');
 assert(resetPasswordSource, 'resetPassword fehlt');
 assert.match(resetPasswordSource, /password-reset\/context.*method: 'POST'.*JSON\.stringify\(\{token\}\)/);
@@ -284,6 +340,10 @@ assert.match(resetPasswordSource, /data-action="forgotPassword">Neuen Link anfor
 assert.match(html, /fragment\.get\('invite'\)/);
 assert.match(html, /fragment\.get\('reset'\)/);
 
+// Szenario: Auswahl eines Dienstgrads
+// Gegeben: Der Browser kennt gültige Dienstgrade sowie einen historischen, nicht mehr gelisteten Wert.
+// Wenn: Die Auswahl wird für vorhandene, fehlende und historische Werte gerendert.
+// Dann: Der passende Wert ist markiert; ein alter Wert bleibt einmalig und eine leere Auswahl ist möglich.
 const source = html.match(/function rankOptions[\s\S]*?(?=\nfunction reportDetailsFields)/)?.[0];
 assert(source, 'rankOptions fehlt');
 
@@ -299,6 +359,10 @@ assert.match(rankOptions(''), /^<option value="">Keine Angabe<\/option>/);
 assert.match(rankOptions('ALT'), /value="ALT" selected>ALT/);
 assert.equal((rankOptions('ALT').match(/value="ALT"/g) ?? []).length, 1);
 
+// Szenario: Statusanzeige und bedienbare Formulare
+// Gegeben: Die Einsatzübersicht und ihre Formulare brauchen Status, Einheitsauswahl und Absendeaktionen.
+// Wenn: Statusausgabe, Formularkontrollen und Validierungsbindung werden geprüft.
+// Dann: Der Status ist benannt und erkennbar, Eingaben werden validiert und Absendeaktionen bleiben auffindbar.
 const incidentStatusSource = declaration('incidentStatus');
 assert(incidentStatusSource, 'incidentStatus fehlt');
 const incidentStatus = new Function('esc', `${incidentStatusSource}; return incidentStatus;`)(value => String(value));
@@ -320,6 +384,10 @@ assert.match(html, /<form id="incident" class="grid">[\s\S]*?<button class="form
 assert.match(html, /<form id="divera" class="grid">[\s\S]*?<button class="form-action">Speichern<\/button>/);
 assert.match(css, /\.form-action\s*\{[\s\S]*?align-self:\s*end/);
 
+// Szenario: Stabile Einsatzfilteroptionen
+// Gegeben: Einsätze enthalten wiederholte Statuswerte und eine gespeicherte Auswahl oder unbekannte Schlüssel.
+// Wenn: Die Optionen des Statusfilters werden erzeugt.
+// Dann: Status sind eindeutig und verständlich beschriftet; unbekannte gespeicherte Werte werden nicht erfunden.
 const filterOptionsSource = declaration('incidentFilterOptions');
 assert(filterOptionsSource, 'incidentFilterOptions fehlt');
 const filterLabelsSource = declaration('incidentStatusFilterLabels');
@@ -336,6 +404,10 @@ assert.doesNotMatch(incidentFilterOptions([], 'unknown'), /unknown/);
 assert.doesNotMatch(incidentFilterOptions([], 'toString'), /toString/);
 assert.equal(incidentFilterOptions([{reportStatus: {key: 'toString'}}]), '<option value="toString">toString</option>');
 
+// Szenario: Einsatzliste filtern
+// Gegeben: Eine Wehrführung sieht reguläre und als Übung markierte Einsätze mit verschiedenen Berichtsstatus.
+// Wenn: Sie filtert nach Status, Übungsart oder beidem; auch blockierter Speicher wird geprüft.
+// Dann: Nur passende Karten bleiben sichtbar, leere Ergebnisse werden angezeigt und der Filter bleibt ohne Speicher benutzbar.
 const filterSource = declaration('filterIncidents');
 assert(filterSource, 'filterIncidents fehlt');
 const filterPreferenceSource = html.match(/function incidentFilterPreference[\s\S]*?(?=\nfunction filterIncidents)/)?.[0];
@@ -372,7 +444,10 @@ const blockedPreference = new Function('localStorage', 'me', `${filterPreference
 );
 assert.equal(blockedPreference(), '');
 assert.equal(blockedPreference('submitted'), 'submitted');
-// Nur Führungskräfte erhalten den neuen Standard; alte Alle-Auswahl wird einmalig übernommen, andere und spätere Auswahlen bleiben erhalten.
+// Szenario: Rollenabhängige Migration des Statusfilters
+// Gegeben: Benutzer verschiedener Rollen haben alte gespeicherte Filter oder keinen Zugriff auf den Browser-Speicher.
+// Wenn: Die Anwendung liest und ändert die jeweilige Filtereinstellung.
+// Dann: Nur Führungskräfte erhalten den neuen Standard; alte Alle-Auswahl wird einmalig umgestellt, bewusste und andere gespeicherte Filter bleiben erhalten.
 {
 const storage = new Map();
 const preferenceFor = (id, role, localStorage = {
@@ -410,6 +485,10 @@ assert.equal(blockedForcePreference(''), '');
 assert.equal(blockedForcePreference('submitted'), 'submitted');
 assert.match(incidentFilterOptions([{reportStatus: {key: 'submitted'}}], 'report_required'), /value="report_required">Bericht erforderlich/);
 }
+// Szenario: Status- und Übungsfilter in der Oberfläche
+// Gegeben: Die Übersicht kennt Berichtsstatus und Übungskennzeichnung.
+// Wenn: Die Anwendung baut die Einsatzliste und verbindet beide Filter.
+// Dann: Beschriftete Eingaben sind vorhanden, und die Filterwerte werden gemeinsam angewandt.
 assert.match(html, /<label>Status filtern<select id="incidentStatusFilter"/);
 assert.match(html, /<label>Art filtern<select id="incidentExerciseFilter"/);
 assert.match(html, /data-incident-exercise="\$\{i\.is_exercise \? '1' : '0'\}"/);
@@ -420,6 +499,10 @@ assert.match(html, /incidentFilterOptions\(incidents, selectedStatus\)/);
 assert.match(html, /const applyFilters = \(\) => filterIncidents\(statusFilter\.value, exerciseFilter\.value\)/);
 assert.match(html, /exerciseFilter\.addEventListener\('change', applyFilters\)/);
 
+// Szenario: Lokale Eingabe an der Zeitumstellung
+// Gegeben: Ein Bericht enthält einen gespeicherten UTC-Wert in einer mehrdeutigen Ortszeit.
+// Wenn: Die Anwendung liest unveränderte und geänderte Felder mit eindeutigen, doppelten oder fehlenden Ortszeiten.
+// Dann: Unveränderte Eingaben bewahren den genauen UTC-Wert; neue mehrdeutige oder nicht existente Zeiten werden abgewiesen.
 const reportFieldsSource = html.match(/function contactFields[\s\S]*?(?=\nfunction bindDuration)/)?.[0];
 assert(reportFieldsSource, 'Berichtsdetails fehlen');
 const dateTimeSource = html.match(/function localDateTime[\s\S]*?(?=\nfunction contactFields)/)?.[0];
@@ -446,6 +529,10 @@ const {reportDetailsFields} = new Function(
   {site: 'Einsatzstelle', cause: 'Schadensursache', technical: 'Technische Hilfe'},
   localDateTime
 );
+// Szenario: Details eines bestehenden Berichts
+// Gegeben: Ein Bericht enthält DIVERA-Nummer, Kontakt-, Leitungs- und Klassifikationsdaten sowie einen gespeicherten Zeitpunkt.
+// Wenn: Das Bearbeitungsformular wird gerendert.
+// Dann: Nur-Lese-Daten bleiben unveränderlich, ausgefüllte Bereiche öffnen sich und die Originalzeit bleibt erhalten.
 const reportFields = reportDetailsFields('edit', {
   foreign_id: 'E-42',
   divera_id: '42',
@@ -469,7 +556,10 @@ assert.match(reportFields, /name="additionalCommandName" value="B"/);
 assert.match(reportFields, /name="departedAt"[^>]+data-original-local="2026-10-25T02:30"[^>]+data-original-iso="2026-10-25T01:30:42.000Z"/);
 assert.equal((reportFields.match(/class="form-section" open/g) ?? []).length, 3);
 assert.match(reportDetailsFields('new', {foreign_id: '', started_at: ''}), /DIVERA-Einsatznummer<input value="Nicht vorhanden" readonly>/);
-// Neue Berichte übernehmen den lokalen Alarmtag, lassen Uhrzeiten leer und ändern die Alarmierung nicht.
+// Szenario: Datumsfelder eines neuen Berichts
+// Gegeben: Die Alarmierung liegt am Folgetag in der lokalen Zeitzone.
+// Wenn: Das Formular für einen neuen Bericht wird gerendert.
+// Dann: Drei einzelne Datumsfelder übernehmen den lokalen Alarmtag; die Uhrzeiten bleiben leer und die Alarmierung bleibt unveränderlich.
 const newReportFields = reportDetailsFields('new', {started_at: '2026-08-22T22:30:42.000Z'});
 assert.match(newReportFields, /name="alarmedAt"[^>]+value="2026-08-23T00:30"[^>]+readonly/);
 assert.doesNotMatch(newReportFields, /Gemeinsames Datum|name="reportDate"/);
@@ -480,7 +570,10 @@ for (const name of ['departedAt', 'arrivedAt', 'endedAt']) {
 }
 assert.doesNotMatch(reportFields, /name="reportDate"|type="time"|name="departedAtDate"/);
 
-// Kontakt-, Leitungs- und Klassifikationsobjekte bleiben in Formular und Übersicht erhalten; alte JSON-Strings werden sichtbar abgelehnt.
+// Szenario: Strukturierte Berichtsdetails
+// Gegeben: Kontakte, Einsatzleitungen und Aufgliederungen können als native oder falsch serialisierte Werte vorliegen.
+// Wenn: Bearbeitungsfelder und Zusammenfassungen werden erzeugt.
+// Dann: Native Daten bleiben erhalten, leere Objekte bleiben ohne sichtbaren Inhalt und JSON-Strings werden abgelehnt.
 {
 const summarySource = ['contactSummary', 'commandSummary', 'classificationSummary']
   .map(name => declaration(name)).join('\n');
@@ -498,6 +591,10 @@ for (const field of ['damaged_party', 'damaging_party', 'incident_command', 'cla
 }
 }
 
+// Szenario: Einsatzdauer an einem Zeitwechsel
+// Gegeben: Anzeigezeiten können fehlen oder trotz gleicher Ortszeit verschiedene UTC-Zeitpunkte bezeichnen.
+// Wenn: Die Dauer wird initial und nach einer mehrdeutigen Änderung berechnet.
+// Dann: Fehlende Zeiten zeigen einen Platzhalter; gespeicherte Zeiten ergeben die echte Dauer, eine mehrdeutige Eingabe zeigt einen Fehler.
 const durationSource = declaration('durationText');
 assert(durationSource, 'durationText fehlt');
 const durationText = new Function(`${durationSource}; return durationText;`)();
@@ -527,7 +624,10 @@ durationForm.elements.endedAt = {...durationForm.elements.endedAt, value: '2026-
 updateDuration();
 assert.match(durationOutput.textContent, /Einsatzdauer: Einsatzende ist wegen der Zeitumstellung mehrdeutig/);
 
-// Die drei vorbelegten Alarmtage bleiben einzeln änderbar; Payload und Dauer nutzen dieselbe ISO-Auflösung.
+// Szenario: Getrennte Berichtszeitfelder und Nutzlast
+// Gegeben: Ein neuer Bericht hat vorbelegte Datumsfelder und noch keine Uhrzeiten.
+// Wenn: Ausrücke- und Einsatzenddatum werden getrennt geändert und auch ungültige Zeitwechselwerte eingegeben.
+// Dann: Die Eingaben bleiben unabhängig, und Nutzlast und Dauer verwenden dieselbe ISO-Auflösung oder melden den jeweiligen Fehler.
 {
 const control = value => ({value, dataset: {}, listeners: {}, addEventListener(event, handler) {this.listeners[event] = handler;}});
 const form = {elements: {}, querySelector: () => output};
@@ -567,6 +667,10 @@ form.elements.endedAtDate.value = '2026-10-25';
 assert.throws(() => reportDateTime(form.elements.endedAt, 'Einsatzende'), /mehrdeutig/);
 }
 
+// Szenario: Lokalisierte Datumsausgabe
+// Gegeben: Ein gültiger, ein fehlender und ein ungültiger Zeitpunkt stehen bereit.
+// Wenn: Der Browser formatiert die Zeitpunkte für die Anzeige.
+// Dann: Das Benutzerformat wird verwendet; fehlende oder ungültige Werte zeigen einen Platzhalter.
 const formatDateTimeSource = declaration('formatDateTime');
 assert(formatDateTimeSource, 'formatDateTime fehlt');
 const formatDateTime = new Function(`${formatDateTimeSource}; return formatDateTime;`)();
@@ -575,6 +679,10 @@ assert.equal(formatDateTime(sampleDateTime), new Date(sampleDateTime).toLocaleSt
 assert.equal(formatDateTime(null), '–');
 assert.equal(formatDateTime('ungültig'), '–');
 
+// Szenario: Semantische Zeilen der Berichtszeiten
+// Gegeben: Ein Bericht hat vier Zeitpunkte und eine berechnete Dauer.
+// Wenn: Die Detailansicht rendert die Zeitangaben.
+// Dann: Alarmierung, Ausrücken, Eintreffen, Ende und Dauer haben eigene Zeilen.
 const reportTimesSource = declaration('reportTimes');
 assert(reportTimesSource, 'reportTimes fehlt');
 const reportTimes = new Function(
@@ -587,7 +695,10 @@ assert.deepEqual([...times.matchAll(/<dt>([^<]+)<\/dt>/g)].map(match => match[1]
 const restoreFocusSource = declaration('restoreDialogFocus');
 assert(restoreFocusSource, 'restoreDialogFocus fehlt');
 assert.match(css, /\.form-section\s*>\s*summary:focus-visible\s*\{[\s\S]*?outline-offset:\s*-3px/);
-// Ein verzögertes close-Ereignis darf weder einer neuen Fehlermeldung noch einem neuen Dialog den Fokus entziehen.
+// Szenario: Fokus nach verzögertem Dialogschluss
+// Gegeben: Der Dialog wurde geschlossen oder erneut geöffnet; Auslöser und Fehlermeldung können Fokus beanspruchen.
+// Wenn: Das verzögerte close-Ereignis tritt ein.
+// Dann: Der Fokus kehrt nur zu einem vorhandenen Auslöser zurück, wenn ihn kein neuer Dialog oder Fehler behalten muss.
 for (const [open, alertFocused, isConnected, expected] of [
   [false, false, true, 1],
   [false, true, true, 0],
@@ -608,6 +719,10 @@ for (const [open, alertFocused, isConnected, expected] of [
   assert.equal(focusCount, expected);
 }
 
+// Szenario: Bearbeitungsdialog und sichtbarer Prüfworkflow
+// Gegeben: Ein Bericht kann in Bearbeitung, in Einheitsprüfung oder in Wehrführungsprüfung sein.
+// Wenn: Die Oberfläche rendert Aktionen, Dialoge und Statusinformationen.
+// Dann: Speichern wartet auf Besatzungsdaten; Rollenstatus, Rückgabekommentar und Konsolidierungsvoraussetzungen sind sichtbar.
 const editReportSource = declaration('editReport');
 assert(editReportSource, 'editReport fehlt');
 assert.match(editReportSource, /<button type="submit" disabled>Speichern<\/button>/);
@@ -629,6 +744,10 @@ assert.match(html, /Der Einsatzbericht ist für Sie jetzt nur noch lesbar/);
 assert.match(html, /jede alarmierte Einheit einen Bericht an die Wehrführung gesendet hat/);
 assert.match(html, /Noch nicht bereit:/);
 assert.match(html, /if \(me\.role === 'wehrleitung' && mayConsolidate\)\s*bindForm\('#consolidate'/);
+// Szenario: Konsolidierte Fahrzeuge und Besatzung
+// Gegeben: Mehrere Einheiten melden Fahrzeuge, Fahrzeugbesatzung und Personal ohne Fahrzeug am Einsatzort.
+// Wenn: Die konsolidierte Ressourcenübersicht wird gerendert.
+// Dann: Einheiten und Fahrzeuge erscheinen sortiert, escaped und mit getrennten Besatzungskategorien.
 const resourceOverviewSource = html.match(/function crewSummary[\s\S]*?(?=\nfunction selectedCrew)/)?.[0];
 assert(resourceOverviewSource, 'Konsolidierte Fahrzeug- und Besatzungsübersicht fehlt');
 const consolidatedResources = new Function(
@@ -658,7 +777,10 @@ assert.match(resourceOverview, /LF 20: Mia \(Maschinist\)/);
 assert.match(resourceOverview, /Ohne Fahrzeug: Noah \(Besatzung\)/);
 assert.match(resourceOverview, /Vor Ort: Vera \(Besatzung\)/);
 assert.match(resourceOverview, /Vor Ort \(ohne Fahrzeug\): Oskar \(Besatzung\)/);
-// Bei gleicher angezeigter Einheit entscheidet die ID; auch kollationsgleiche Fahrzeugnamen besitzen eine feste Reihenfolge.
+// Szenario: Stabile Reihenfolge bei gleichen Namen
+// Gegeben: Einheiten oder Fahrzeuge sind hinsichtlich ihrer angezeigten Namen gleich.
+// Wenn: Die Übersichten werden für unterschiedliche Eingabereihenfolgen berechnet.
+// Dann: Einheits-ID und stabiler Namensvergleich liefern dieselbe Reihenfolge.
 const tiedUnits = [{id: 2, name: 'Gleicher Name'}, {id: 1, name: 'Gleicher Name'}];
 const tiedAssignments = [{unitId: 2, vehicles: ['Zweites Fahrzeug']}, {unitId: 1, vehicles: ['Erstes Fahrzeug']}];
 const tiedOverview = consolidatedResources(tiedAssignments, [], tiedUnits);
@@ -671,6 +793,10 @@ const crewSummary = new Function('esc', 'crewOnScene', `${apiTypesSource}; ${res
 assert.equal(crewSummary([], ['Ä', 'A\u0308']), crewSummary([], ['A\u0308', 'Ä']));
 assert.throws(() => crewSummary('[]'), /Liste erwartet/);
 assert.match(html, /<h3>Fahrzeuge und Besatzung<\/h3>\$\{consolidatedResources\(assignments, reports, units\)\}/);
+// Szenario: Abgabehinweis für die Führungskraft
+// Gegeben: Ein eigener Bericht ist noch Entwurf oder bereits abgegeben.
+// Wenn: Der Autorhinweis wird gerendert.
+// Dann: Nur beim abgegebenen Bericht erscheinen Zeitpunkt und Nur-Lese-Hinweis.
 const authorNoticeSource = declaration('authorReportNotice');
 assert(authorNoticeSource, 'authorReportNotice fehlt');
 const authorReportNotice = new Function(
@@ -686,6 +812,10 @@ assert.match(authorReportNotice({
   history: [{from_status: 'author_draft', to_status: 'unit_review', created_at: '2026-08-23T18:00:00Z'}]
 }), /Abgeschickt am 2026-08-23T18:00:00Z.*nur noch lesbar/);
 assert.equal(authorReportNotice({status: 'author_draft', history: []}), '');
+// Szenario: Rollen- und statusabhängige Berichtsaktionen
+// Gegeben: Ein Bericht liegt in Einheits- oder Wehrführungsprüfung vor.
+// Wenn: Die Oberfläche rendert die Aktionen für frühere Prüfstufen und Wehrführung.
+// Dann: Frühere Prüfstufen behalten PDF, aber kein Bearbeiten; die Wehrführung kann nur in ihrer Prüfstufe einschränken.
 const reportActionsSource = declaration('reportActions');
 assert(reportActionsSource, 'reportActions fehlt');
 for (const me of [
@@ -708,6 +838,10 @@ assert.doesNotMatch(commandReportActions(
   {id: 1, unit_id: 1, author_id: 3, status: 'unit_review', is_restricted: false, editable: false, history: []},
   1
 ), /Einschränken|Einschränkung aufheben/);
+// Szenario: Einsatzaktionen und Übungsverlauf
+// Gegeben: Ein Einsatz kann abgeschlossen, ausblendbar oder als Übung markiert sein.
+// Wenn: Die Detailaktionen und der Übungsverlauf werden gerendert.
+// Dann: Gesamt-PDF und Ausblenden sind passend bedingt; eine Übungskennzeichnung zeigt den gespeicherten Verlauf.
 assert.match(html, /data-action="download" data-href="api\/incidents\/\$\{id\}\/pdf">Einsatzakte als PDF/);
 assert.match(html, /item\.consolidated_at \? `<p><button type="button" data-action="download" data-href="api\/incidents\/\$\{id\}\/consolidation\/pdf">Gesamtbericht als PDF/);
 assert.match(html, /item\.canDelete \? ` <button type="button" class="secondary" data-action="deleteIncident"/);
@@ -720,6 +854,10 @@ const exerciseHistory = new Function(
 )(value => value, value => String(value ?? ''), {wehrleitung: 'Wehrführung'});
 assert.equal(exerciseHistory([]), '');
 assert.match(exerciseHistory([{created_at: '2026-08-23T18:00:00Z', actor_name: 'Test', actor_role: 'wehrleitung', new_value: true}]), /Verlauf der Übungskennzeichnung \(1\).*Als Übung markiert/);
+// Szenario: Revisionierte Änderung der Übungskennzeichnung
+// Gegeben: Ein offener Einsatz ist keine Übung und hat eine geladene Revision.
+// Wenn: Eine berechtigte Rolle ändert die Kennzeichnung.
+// Dann: Der Aufruf sendet die Revision, lädt den Verlauf und aktualisiert Kennzeichnung und Revision ohne Neuaufbau.
 const toggleExerciseSource = declaration('toggleExercise');
 assert(toggleExerciseSource, 'toggleExercise fehlt');
 const exerciseCalls = [], exerciseItem = {id: 7, revision: 4, is_exercise: false};
@@ -736,6 +874,10 @@ assert.deepEqual(exerciseCalls, [
 assert.deepEqual(exerciseItem, {id: 7, revision: 5, is_exercise: true});
 assert.equal(exerciseNodes.get('[data-exercise-badge]').innerHTML, 'Übung');
 assert.doesNotMatch(toggleExerciseSource, /await load|await incident|app\.innerHTML/);
+// Szenario: Manuellen Einsatz ausblenden
+// Gegeben: Ein sichtbarer Einsatz darf ausgeblendet werden und hat eine geladene Revision.
+// Wenn: Der Benutzer bestätigt das dauerhafte Ausblenden.
+// Dann: Die Anwendung sendet die Revision und wechselt nach dem Neuladen zur Übersicht.
 const deleteIncidentSource = declaration('deleteIncident');
 assert(deleteIncidentSource, 'deleteIncident fehlt');
 const deletionCalls = [];
@@ -759,6 +901,10 @@ assert.deepEqual(deletionCalls, [
   ['load'],
   ['navigate', 'home']
 ]);
+// Szenario: PDF-Download und aufgeräumte Browserressourcen
+// Gegeben: Der Export liefert API-Fehler, ein gültiges PDF oder einen blockierten Download.
+// Wenn: Der Browser versucht, die Datei herunterzuladen.
+// Dann: Fehler bleiben sichtbar; Dateiname und Link stimmen, und temporäre Ressourcen werden auch beim blockierten Download entfernt.
 const downloadFileSource = declaration('downloadFile');
 assert(downloadFileSource, 'downloadFile fehlt');
 let response = {ok: false, status: 422, headers: {get: () => 'application/json'}, text: async () => '{"error":"PDF-Zeichen nicht darstellbar"}'};
@@ -780,6 +926,10 @@ clicked = removed = revoked = false;
 link.click = () => {throw Error('Download blockiert')};
 await assert.rejects(downloadFile('api/test.pdf'), /Download blockiert/);
 assert(removed && revoked);
+// Szenario: Hinweis für nicht erneut berichtbare Einsätze
+// Gegeben: Wehrführung und Führungskräfte können mehrere Einheiten sehen, Einheitsführungen nur ihre eigene.
+// Wenn: Der Hinweis für bereits vorhandene Berichte wird gerendert.
+// Dann: Rollen mit mehreren verfügbaren Einheiten sehen den Hinweis; die Einheitsführung nicht.
 const existingReportsNoticeSource = declaration('existingReportsNotice');
 assert(existingReportsNoticeSource, 'existingReportsNotice fehlt');
 for (const [me, visible] of [
@@ -790,6 +940,10 @@ for (const [me, visible] of [
   const existingReportsNotice = new Function('me', `${existingReportsNoticeSource}; return existingReportsNotice;`)(me);
   assert.equal(existingReportsNotice().includes('Für alle verfügbaren Einheiten'), visible);
 }
+// Szenario: Hinweise auf nicht zugängliche Berichte
+// Gegeben: Ein Einsatz enthält Berichte aus eigener und fremder Einheit sowie eine Einschränkung.
+// Wenn: Die Führungskraft sieht die Berichtshinweise.
+// Dann: Nur der zulässige Verfasser der eigenen Einheit oder der Einschränkungshinweis erscheint; bereits sichtbare Berichte werden nicht doppelt angekündigt.
 const inaccessibleReportNoticesSource = declaration('inaccessibleReportNotices');
 assert(inaccessibleReportNoticesSource, 'inaccessibleReportNotices fehlt');
 const inaccessibleReportNotices = new Function(
@@ -815,6 +969,10 @@ assert.match(inaccessibleReportNotices(
   []
 ), /eingeschränkt.*nur für die Wehrführung/s);
 assert.doesNotMatch(html, /\/release/);
+// Szenario: Einheitsauswahl je Benutzerrolle
+// Gegeben: Die Verwaltung hat zwei Einheiten und Rollen mit einfacher oder mehrfacher Zuordnung.
+// Wenn: Das Formular rendert die Einheitsauswahl je Rolle.
+// Dann: Einheitsführungen erhalten erforderliche Radiobuttons; Führungskräfte erhalten Mehrfachauswahl mit vorhandener Markierung.
 const membershipFieldsSource = declaration('membershipFields');
 assert(membershipFieldsSource, 'Einheitsauswahl für Benutzer fehlt');
 const membershipFields = new Function('units', 'esc', `${membershipFieldsSource}; return membershipFields;`)(
@@ -824,7 +982,10 @@ const membershipFields = new Function('units', 'esc', `${membershipFieldsSource}
 assert.match(membershipFields('fuehrungskraft', [2]), /class="unit-picker".*<details><summary>Einheiten auswählen<\/summary>.*type="checkbox".*value="2" checked/s);
 assert.doesNotMatch(membershipFields('einheitsleitung'), /unit-picker|<details>/);
 assert.match(membershipFields('einheitsleitung'), /<legend>Einheit<\/legend>.*type="radio".*required/s);
-// Benutzerbearbeitung übernimmt native Einheits-IDs und sendet die gültigen Formularstrings ohne zweite JSON-Kodierung.
+// Szenario: Einheits-IDs in der Benutzerbearbeitung
+// Gegeben: Ein Konto hat native Einheits-IDs und das Formular liefert gültige ID-Strings.
+// Wenn: Die Verwaltung öffnet und speichert das Konto und öffnet es danach mit absichtlich falsch serialisierten Daten.
+// Dann: Gültige Zuordnungen bleiben markiert und nativ; falsch serialisierte Daten werden abgelehnt, ohne den Dialog zu ersetzen.
 {
 const editUserSource = declaration('editUser');
 assert(editUserSource, 'Benutzerbearbeitung fehlt');
@@ -850,6 +1011,10 @@ currentUsers[0].unit_ids = '[2]';
 assert.throws(() => editUser(7, {}), /Liste erwartet/);
 assert.equal(dialog.innerHTML, markup);
 }
+// Szenario: Konten, Rollen und Einheitsauswahl in der Oberfläche
+// Gegeben: Rollen und Einheitsauswahl werden in mehreren Ansichten verwendet.
+// Wenn: Die Benutzerlisten, Rollenbeschriftungen und Auswahlzustände werden geprüft.
+// Dann: Beschriftungen bleiben konsistent und eine leere Pflichtauswahl zeigt den passenden Hinweis.
 assert.match(html, /<ul class="user-list">\$\{users\.map/);
 assert.match(html, /\$\{esc\(roleLabels\[u\.role\] \|\| u\.role\)\}/);
 assert.match(html, />\$\{roleLabels\[r\]\}<\/option>/);
@@ -864,6 +1029,10 @@ assert.equal(unitPickerLabel(1), '1 Einheit ausgewählt');
 assert.equal(unitPickerLabel(2), '2 Einheiten ausgewählt');
 assert.match(html, /setCustomValidity\(count \? '' : 'Wählen Sie mindestens eine Einheit aus\.'\)/);
 assert.match(html, /addEventListener\('invalid', \(\) => \(details\.open = true\), true\)/);
+// Szenario: Ressourcen- und Statistikzugang
+// Gegeben: Ressourcen- und Statistikansichten sind über Hauptnavigation und Filter erreichbar.
+// Wenn: Navigation und Darstellung werden im Quelltext geprüft.
+// Dann: Nur zulässige Rollen sehen die Statistik; Zeitraum, Einheitenfilter und zugängliche Tabellen sind vorhanden.
 assert.match(html, /Alles synchronisieren/);
 assert.match(html, /Fahrzeuge synchronisieren/);
 assert.match(html, /\/resources/);
@@ -878,6 +1047,10 @@ assert.match(html, /class="table-scroll" tabindex="0" role="region" aria-label=/
 assert.match(html, /<caption class="sr-only">/);
 assert.match(css, /\.table-scroll:focus-visible/);
 
+// Szenario: Darstellung von Statistikdaten
+// Gegeben: Die API liefert Werte für verschiedene Einsatzarten, Einheiten, Ressourcen und Zeiträume.
+// Wenn: Die Ansicht rendert Daten, lokalisierte Zeitkategorien und einen leeren Zeitraum.
+// Dann: Die Kategorien und Summen erscheinen, ein leerer Zeitraum erhält einen Hinweis.
 const statisticsSource = html.match(/function statisticsDateValue[\s\S]*?(?=\nfunction membershipFields)/)?.[0];
 assert(statisticsSource, 'Statistikansicht fehlt');
 const {statisticsMarkup, statisticsWeekday, statisticsMonth} = new Function('esc', `${statisticsSource}; return {statisticsMarkup,statisticsWeekday,statisticsMonth};`)(value => String(value ?? ''));
@@ -904,6 +1077,10 @@ for (const expected of ['Reguläre Einsätze', 'Übungen', 'Einheiten im Verglei
 assert.match(statisticsHtml, /2 Besatzungszuordnungen in 2 vorhandenen Berichten/);
 assert.match(statisticsMarkup({totals: {incidents: 0}}), /Für den gewählten Zeitraum liegen keine Einsätze/);
 
+// Szenario: Besatzungs- und Ressourcenanfragen
+// Gegeben: Ressourcen können verzögert oder fehlerhaft ankommen, während der Benutzer die Einheit wechselt.
+// Wenn: Die Ladezustände und das Markup der Ressourcenansicht werden geprüft.
+// Dann: Veraltete Daten werden verworfen, Wiederholen und Fokus bleiben bedienbar und drei Ressourcenbereiche sind einklappbar.
 const loadCrewSource = declaration('loadReportCrew');
 assert(loadCrewSource, 'loadReportCrew fehlt');
 assert.doesNotMatch(loadCrewSource, /unitSelect\.disabled\s*=\s*true/);
@@ -930,6 +1107,10 @@ assert.match(css, /\.resource-filter\s*\{[\s\S]*?border-inline-start:\s*4px soli
 assert.match(css, /\.resource-section > summary\s*\{[\s\S]*?min-height:\s*var\(--control-height\)/);
 assert.match(css, /\.resource-section > summary:focus-visible\s*\{[\s\S]*?outline-offset:\s*-3px/);
 
+// Szenario: Verwaltungs- und Systemübersicht
+// Gegeben: Der Benutzer hat Zugriff auf Verwaltung oder System.
+// Wenn: Die Ansicht rendert Einheiten, letzte Anmeldung und Build-Informationen.
+// Dann: Anmeldungen außerhalb der Aufbewahrung werden nicht als „noch nie“ dargestellt; Einheiten und Build-ID sind sichtbar.
 const adminSource = html.match(/async function admin\(\)[\s\S]*?(?=\nfunction editUser)/)?.[0];
 assert(adminSource, 'Verwaltungsbereich fehlt');
 assert.match(adminSource, /Letzte gespeicherte Anmeldung:/);
@@ -941,6 +1122,10 @@ const systemOverviewSource = html.match(/async function systemOverview[\s\S]*?(?
 assert(systemOverviewSource, 'Systemübersicht fehlt');
 assert.match(systemOverviewSource, /<b>Build-ID:<\/b> \$\{esc\(data\.application\.buildId\)\}/);
 
+// Szenario: Gespeicherter Mitgliederfilter
+// Gegeben: Eine Wehrführung nutzt den Mitgliederfilter mit verfügbarem oder blockiertem Browser-Speicher.
+// Wenn: Die Einstellung wird gelesen und umgeschaltet.
+// Dann: Standardmäßig sind inaktive Mitglieder ausgeblendet; die Auswahl wird je Benutzer und Rolle gespeichert oder funktioniert für den aktuellen Aufruf ohne Speicher.
 const inactivePreferenceSource = declaration('inactiveMembersPreference');
 assert(inactivePreferenceSource, 'Speicherung des Mitgliederfilters fehlt');
 const storedInactivePreference = new Map();
@@ -961,6 +1146,10 @@ const blockedInactivePreference = new Function('localStorage', 'me', `${inactive
 assert.equal(blockedInactivePreference(), false);
 assert.equal(blockedInactivePreference(true), true);
 
+// Szenario: Mitgliederliste nach Aktivität filtern
+// Gegeben: Die Ressourcenliste enthält ein aktives und ein inaktives Mitglied.
+// Wenn: Der Filter für inaktive Mitglieder wird aus- und eingeschaltet.
+// Dann: Sichtbarkeit und Anzahl ändern sich passend.
 const resourceFilterSource = declaration('filterResourceMembers');
 assert(resourceFilterSource, 'Mitgliederfilter fehlt');
 const memberRows = [
@@ -980,6 +1169,10 @@ filterResourceMembers(resourceRoot, true);
 assert.deepEqual(memberRows.map(member => member.hidden), [false, false]);
 assert.equal(memberCount.textContent, 2);
 
+// Szenario: Besatzungsansicht und Fokus
+// Gegeben: Die Besatzung verwendet anklickbare Ziele sowie die Kategorie „Vor Ort“ ohne Fahrzeug.
+// Wenn: Der Renderer verteilt und beschriftet die Ziele und verwaltet den Fokus.
+// Dann: Beschriftungen werden escaped; bei notwendiger Fokuswiederherstellung ist die Überschrift das Ziel.
 const renderCrewSource = html.match(/async function renderCrew[\s\S]*?(?=\nfunction bindCrewBoard)/)?.[0];
 assert(renderCrewSource, 'renderCrew fehlt');
 assert.match(renderCrewSource, /if \(!root\.isConnected \|\|/);
@@ -987,7 +1180,10 @@ assert.match(renderCrewSource, /if \(restoreFocus\) root\.querySelector\('h3'\)\
 assert.equal((renderCrewSource.match(/esc\(zone\.label\)/g) ?? []).length, 3);
 assert.match(html, /crewOnScene = 'Vor Ort \(ohne Fahrzeug\)'/);
 
-// Historische Besatzungsnamen überleben Stammdatenänderungen und erneutes Rendern; neue Personen zeigen aktuelle Namen.
+// Szenario: Historische und aktuelle Besatzungsnamen
+// Gegeben: Vorhandene Besatzung hat einen Namenssnapshot; andere Personen stammen aus den aktuellen Ressourcen.
+// Wenn: Die Besatzung wird gerendert, umbenannt und mit einem Zusatzfahrzeug erneut gerendert.
+// Dann: Historische Namen bleiben erhalten, neue Personen zeigen aktuelle Namen und Zielbeschriftungen werden escaped.
 const crewRoot = {isConnected: true, dataset: {}, contains: () => false};
 const crewResources = {members: [
   {id: 1, name: 'Anna Neu', active: 1}, {id: 2, name: 'Bernd Aktuell', active: 1}
@@ -1016,7 +1212,10 @@ assert.match(crewRoot.innerHTML, /data-name="Anna Historisch"/);
 assert(!crewRoot.innerHTML.includes('Anna Noch Neuer'));
 assert.equal(crewResources.members[0].name, 'Anna Noch Neuer');
 
-// Die Namensauflösung bleibt linear, auch wenn historische Personen im aktuellen Stamm fehlen.
+// Szenario: Lineare Namensauflösung
+// Gegeben: Ein Bericht enthält viele historische Zuordnungen, darunter Mitglieder ohne aktuellen Stammdatensatz.
+// Wenn: Die Besatzung wird mit gezählten ID-Zugriffen gerendert.
+// Dann: Die Zugriffe bleiben linear und auch historische Mitglieder ohne Stamm bleiben sichtbar.
 let snapshotIdReads = 0;
 crewResources.members = Array.from({length: 400}, (_, index) => ({id: index + 1, name: `Aktuell ${index + 1}`, active: 1}));
 const manySelected = Array.from({length: 200}, (_, index) => ({
@@ -1028,7 +1227,10 @@ assert(snapshotIdReads <= 12 * (crewResources.members.length + manySelected.leng
   `Historische Besatzung verursacht wiederholte Vollsuchen (${snapshotIdReads} ID-Zugriffe)`);
 assert.match(crewRoot.innerHTML, /data-name="Archiv 500"/);
 
-// Importwarnungen werden sofort in der DIVERA-Ansicht angekündigt und nicht erst bei späterer Navigation sichtbar.
+// Szenario: DIVERA-Warnung beim Abgleich
+// Gegeben: Die Synchronisation erhält unveränderte Einsätze und eine Warnung.
+// Wenn: Die DIVERA-Ansicht verarbeitet das Ergebnis.
+// Dann: Zähler und Warnung erscheinen sofort und werden angekündigt, ohne eine spätere Ansicht zu belasten.
 const syncSource = declaration('syncDivera');
 assert(syncSource, 'DIVERA-Synchronisierung fehlt');
 const diveraRequestSource = declaration('diveraRequest');
@@ -1048,7 +1250,10 @@ assert(syncOutput.innerHTML.includes(syncWarning));
 assert.equal(syncAnnouncer.textContent, syncWarning);
 assert.doesNotMatch(javascript, /pendingWarning/);
 
-// Ressourcen- und Besatzungsansicht verarbeiten native Fahrzeuglisten, ohne fremde Fahrzeuge als eigene Besatzungsziele anzubieten.
+// Szenario: Native Fahrzeuge in Ressourcen und Besatzung
+// Gegeben: Einsatzdaten enthalten eigene, fremde und anders zugeordnete Fahrzeuge sowie ein Zusatzfahrzeug.
+// Wenn: Ressourcen- und Besatzungsansicht rendern native Listen und erhalten danach eine falsch serialisierte Liste.
+// Dann: Fremde Fahrzeuge sind keine Besatzungsziele und ungültige Listen verändern die vorhandene Darstellung nicht.
 {
 const root = {innerHTML: '', dataset: {}, isConnected: true, contains: () => false};
 const incidents = [{assignments: [
@@ -1081,7 +1286,10 @@ await assert.rejects(renderCrew('#crew', '1', incidents[0].assignments), /Liste 
 assert.equal(root.innerHTML, markup);
 }
 
-// Nicht importierte Alarme bleiben auch bei gleicher oder älterer Alarmzeit sichtbar; eine fremde Einheitszuordnung zählt nicht als Import.
+// Szenario: Offene DIVERA-Alarme je Einheit
+// Gegeben: Die Quelle enthält gleichzeitige und ältere Alarme, darunter einen nur für eine Einheit importierten Alarm.
+// Wenn: Die Einsatzübersicht ermittelt die noch offenen Importe.
+// Dann: Alarm-ID und Einheit entscheiden, jüngere Alarme stehen zuerst und ältere bleiben aufklappbar.
 {
 const importedSource = declaration('importedForUnit');
 const pendingSource = javascript.match(/async function checkPendingDivera[\s\S]*?(?=\nasync function importPendingDivera)/)?.[0];
@@ -1124,6 +1332,10 @@ assert.equal(summary.textContent, 'DIVERA Import – 7 nicht importierte Einsät
 assert.match(content.innerHTML, /Letzte 7 Tage[\s\S]*gleichzeitig[\s\S]*<details class="form-section"><summary>Ältere Einsätze \(1\)<\/summary>[\s\S]*übersprungen[\s\S]*data-pending="6"/);
 }
 
+// Szenario: Rollenabhängige Deep Links und Browserhistorie
+// Gegeben: Die URL kann eine Ansicht, einen Einsatz oder eine unzulässige Auswahl enthalten.
+// Wenn: Initialisierung, Navigation und History-Wechsel werden geprüft.
+// Dann: Erlaubte Ziele werden korrekt aufgerufen und die URL normalisiert; unbekannte oder unzulässige Ziele fallen auf die Übersicht zurück.
 const navigationSource = html.match(/function viewAllowed[\s\S]*?(?=\nasync function start)/)?.[0];
 assert(navigationSource, 'Deep-Link-Navigation fehlt');
 assert.match(html, /if \(e\.status === 401\) return login\(\)/);
