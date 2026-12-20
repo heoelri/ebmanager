@@ -50,6 +50,7 @@ Alle relevanten Änderungen werden ab diesem Stand in dieser Datei dokumentiert.
 
 ### Fixed
 
+- Der Frontend-Test extrahiert JavaScript-Deklarationen auch aus Windows-Checkouts mit CRLF-Zeilenenden vollständig.
 - Die Einsatzübersicht erkennt nicht importierte DIVERA-Alarme anhand von Alarm-ID und Einheit. Gleichzeitige und übersprungene Alarme bleiben verfügbar; ältere Alarme lassen sich unter „Ältere Einsätze“ aufklappen.
 - Eingeschränkte Berichte liefern der Einheitsführung keine berichtsbezogenen Statistikdetails, bleiben aber als Einsätze samt Alarmfahrzeugen gezählt. Einschränkungen sind nur im aktuellen Wehrführungsstatus möglich; sichtbare Admin-Berichte erzeugen keinen widersprüchlichen Sperrhinweis.
 - Coverage-Auswertung akzeptiert Xdebug-Ausführungszähler größer als eins; der Logout-Smoke-Test prüft die Löschattribute unabhängig vom PHP-Löschmarker des Sitzungscookies (Review zu #125).
