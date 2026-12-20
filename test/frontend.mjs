@@ -47,17 +47,20 @@ const documentHtml = fs.readFileSync('public/index.html', 'utf8');
 const javascript = fs.readFileSync('public/app.js', 'utf8');
 const html = `${documentHtml}\n${javascript}`;
 // Liest eine vollständige Top-Level-Deklaration aus dem formatierten public/app.js; eingerückte Zeilen, Leerzeilen und mehrzeilige Signaturen gehören zum Rumpf.
-const declaration = (name, source = javascript) => source.match(
+const declaration = (name, source = javascript) => source.replaceAll('\r\n', '\n').match(
   new RegExp(`^(?:(?:async )?function ${name}\\b|const ${name} =).*(?:\\n(?:(?=[ \\t)])|(?=\\n)).*)*(?:\\n[}\\]].*)?`, 'm')
 )?.[0];
-// Szenario: Deklaration mit Leerzeilen
-// Gegeben: Eine mehrzeilige Deklaration hat eine Leerzeile im Rumpf; eine zweite Funktion folgt.
+// Szenario: Deklaration mit Leerzeilen unter Linux und Windows
+// Gegeben: Eine mehrzeilige Deklaration hat eine Leerzeile im Rumpf; eine zweite Funktion folgt. Die Zeilen enden mit LF oder CRLF.
 // Wenn: Der Testhelfer extrahiert die erste Deklaration.
 // Dann: Die gesamte erste und keine Zeile der zweiten Deklaration wird geliefert.
-assert.equal(
-  declaration('first', 'function first(\n  a\n) {\n  one();\n\n  two();\n}\n\nfunction second() {}\n'),
-  'function first(\n  a\n) {\n  one();\n\n  two();\n}'
-);
+{
+  const first = 'function first(\n  a\n) {\n  one();\n\n  two();\n}';
+  const source = `${first}\n\nfunction second() {}\n`;
+  for (const newline of ['\n', '\r\n']) {
+    assert.equal(declaration('first', source.replaceAll('\n', newline)), first);
+  }
+}
 const css = fs.readFileSync('public/styles.css', 'utf8');
 const deployment = fs.readFileSync('.github/workflows/deploy.yml', 'utf8');
 const screenshotsWorkflow = fs.readFileSync('.github/workflows/ui-screenshots.yml', 'utf8');
