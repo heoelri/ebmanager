@@ -1,0 +1,1428 @@
+openapi: 3.1.0
+info:
+  title: Einsatzberichte API
+  version: '1.0'
+  description: |
+    Alle fachlichen Zugriffe sind auf den eigenen Mandanten und die erlaubten
+    Einheiten und Berichte begrenzt. Ohne abweichende Angabe sind alle
+    angemeldeten Rollen zugelassen. Die Rollenbeschreibungen ersetzen keine
+    serverseitige Prüfung.
+
+    Schreibende Aufrufe verwenden application/json mit einem JSON-Objekt und
+    höchstens 1.000.000 Bytes. Ein vorhandener Origin muss der konfigurierten
+    Origin entsprechen. Die Schemata zeigen Textfelder in der empfohlenen
+    String-Form; kompatible Konvertierungen stehen in API.md.
+
+    Ohne gültige Sitzung liefern geschützte Routen 401. Weitere gemeinsame
+    Fehler sind 400 (ungültige Eingabe), 403 (Berechtigung oder Origin),
+    404 (nicht gefunden), 413 (Body zu groß), 415 (kein JSON), 500 (interner
+    Fehler) und 503 (Konfiguration oder Dienst nicht verfügbar).
+servers:
+  - url: 'https://{host}{basePath}/api'
+    variables:
+      host:
+        default: 'localhost:8443'
+        description: Hostname mit optionalem Port, ohne Schema und Pfad.
+      basePath:
+        default: ''
+        description: Leer bei Installation im Webroot, sonst z. B. `/einsatzberichte` ohne abschließenden Schrägstrich.
+security:
+  - sessionCookie: []
+tags:
+  - name: Zugang
+  - name: Verwaltung
+  - name: Einsätze
+  - name: Berichte
+  - name: DIVERA
+paths:
+  /bootstrap:
+    get:
+      tags: [Zugang]
+      summary: Einrichtungsstatus abrufen
+      security: []
+      responses:
+        '200':
+          description: Einrichtungsstatus.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [needsSetup]
+                properties:
+                  needsSetup: {type: boolean}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        default: {$ref: '#/components/responses/Error'}
+  /setup:
+    post:
+      tags: [Zugang]
+      summary: Organisation, Einheit und ersten Zugang einrichten
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [setupToken, organization, unit, name, email, password]
+              properties:
+                setupToken: {type: string, minLength: 32, maxLength: 1000, writeOnly: true}
+                organization: {$ref: '#/components/schemas/Name'}
+                unit: {$ref: '#/components/schemas/Name'}
+                name: {$ref: '#/components/schemas/Name'}
+                email: {$ref: '#/components/schemas/Email'}
+                password: {$ref: '#/components/schemas/NewPassword'}
+      responses:
+        '201': {$ref: '#/components/responses/Ok'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        default: {$ref: '#/components/responses/Error'}
+  /login:
+    post:
+      tags: [Zugang]
+      summary: Anmelden
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: {$ref: '#/components/schemas/Email'}
+                password: {$ref: '#/components/schemas/Password'}
+      responses:
+        '200':
+          description: Angemeldet.
+          headers:
+            Set-Cookie:
+              description: Sitzungscookie, unter HTTPS `__Host-session`, mit `Secure`, `HttpOnly`, `SameSite=Strict` und zwölf Stunden Gültigkeit.
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Ok'}
+        '401':
+          description: E-Mail oder Passwort falsch.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /logout:
+    post:
+      tags: [Zugang]
+      summary: Aktuelle Sitzung beenden
+      requestBody: {$ref: '#/components/requestBodies/Empty'}
+      responses:
+        '200':
+          description: Aktuelle Sitzung beendet.
+          headers:
+            Set-Cookie:
+              description: Löscht das Sitzungscookie.
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Ok'}
+        default: {$ref: '#/components/responses/Error'}
+  /password-reset/request:
+    post:
+      tags: [Zugang]
+      summary: Passwort-Wiederherstellungslink anfordern
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EmailAddress'}
+      responses:
+        '202':
+          description: Anfrage angenommen, auch bei unbekannter Adresse oder während der Ausgabesperre.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Ok'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        default: {$ref: '#/components/responses/Error'}
+  /password-reset/context:
+    post:
+      tags: [Zugang]
+      summary: E-Mail-Adresse zu einem gültigen Einmallink abrufen
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ResetLink'}
+      responses:
+        '200':
+          description: Konto zum gültigen Einmallink.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EmailAddress'}
+        default: {$ref: '#/components/responses/Error'}
+  /password-reset/confirm:
+    post:
+      tags: [Zugang]
+      summary: Passwort über einen Einmallink setzen
+      description: Verbraucht den Link und widerruft alle Sitzungen des Kontos.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/ResetLink'
+                - type: object
+                  required: [password]
+                  properties:
+                    password: {$ref: '#/components/schemas/NewPassword'}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        default: {$ref: '#/components/responses/Error'}
+  /me:
+    get:
+      tags: [Zugang]
+      summary: Eigenes Konto und Einheitszuordnungen abrufen
+      responses:
+        '200':
+          description: Angemeldetes Konto.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/User'
+                  - type: object
+                    required: [organization_id, organization_name, unitIds]
+                    properties:
+                      organization_id: {$ref: '#/components/schemas/Id'}
+                      organization_name: {type: string}
+                      unitIds: {$ref: '#/components/schemas/Ids'}
+        default: {$ref: '#/components/responses/Error'}
+  /options:
+    get:
+      tags: [Berichte]
+      summary: Fachliche Auswahllisten abrufen
+      responses:
+        '200':
+          description: Aktuelle Werte für Berichte aus `constants.php`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ranks, incidentTypes, classifications, classificationLabels, crewOnScene]
+                properties:
+                  ranks: {type: object, additionalProperties: {type: string}}
+                  incidentTypes: {$ref: '#/components/schemas/Texts'}
+                  classifications: {$ref: '#/components/schemas/Classification'}
+                  classificationLabels: {type: object, additionalProperties: {type: string}}
+                  crewOnScene: {type: string}
+        default: {$ref: '#/components/responses/Error'}
+  /system:
+    get:
+      tags: [Verwaltung]
+      summary: Systemübersicht abrufen
+      description: Nur Wehrführung; enthält keine Zugangsdaten oder Schlüssel.
+      responses:
+        '200':
+          description: Kuratierte Zustandsdaten.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SystemStatus'}
+        default: {$ref: '#/components/responses/Error'}
+  /units:
+    get:
+      tags: [Verwaltung]
+      summary: Sichtbare Einheiten auflisten
+      responses:
+        '200':
+          description: Sichtbare Einheiten, sortiert nach Name und ID.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  allOf:
+                    - $ref: '#/components/schemas/Unit'
+                    - type: object
+                      required: [divera_configured, last_divera_import_at]
+                      properties:
+                        divera_configured: {$ref: '#/components/schemas/Flag'}
+                        last_divera_import_at: {$ref: '#/components/schemas/NullableDateTime'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [Verwaltung]
+      summary: Einheit anlegen
+      description: Nur Wehrführung.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {$ref: '#/components/schemas/Name'}
+      responses:
+        '201': {$ref: '#/components/responses/Created'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Error'}
+  /units/{id}/members:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Verwaltung]
+      summary: Aktive Mitglieder einer sichtbaren Einheit auflisten
+      responses:
+        '200':
+          description: Aktive Mitglieder, sortiert nach Name und ID.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Member'}
+        default: {$ref: '#/components/responses/Error'}
+  /units/{id}/resources:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Verwaltung]
+      summary: Mitglieder und Stammfahrzeuge einer sichtbaren Einheit abrufen
+      responses:
+        '200':
+          description: Ressourcen einschließlich inaktiver Mitglieder.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [members, vehicles]
+                properties:
+                  members: {type: array, items: {$ref: '#/components/schemas/Member'}}
+                  vehicles: {type: array, items: {$ref: '#/components/schemas/Vehicle'}}
+        default: {$ref: '#/components/responses/Error'}
+  /statistics:
+    get:
+      tags: [Einsätze]
+      summary: Einsatzstatistik abrufen
+      description: Einheitsführung nur für die eigene Einheit; Wehrführung organisationsweit oder für eine eigene Einheit.
+      parameters:
+        - name: from
+          in: query
+          description: Erster Tag (einschließlich), standardmäßig der Jahresbeginn in Europe/Berlin.
+          schema: {type: string, format: date}
+        - name: to
+          in: query
+          description: Letzter Tag (einschließlich), standardmäßig heute in Europe/Berlin.
+          schema: {type: string, format: date}
+        - name: unit
+          in: query
+          description: Optionale Einheits-ID. Ohne Filter sieht die Wehrführung die gesamte Organisation.
+          schema: {$ref: '#/components/schemas/Id'}
+      responses:
+        '200':
+          description: Übersicht mit getrennten Zahlen für reguläre Einsätze und Übungen. Organisationsweit zählen gemeinsam alarmierte Einsätze einmal, im Einheitenvergleich je Zuordnung.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Statistics'}
+        default: {$ref: '#/components/responses/Error'}
+  /users:
+    get:
+      tags: [Verwaltung]
+      summary: Benutzer der Organisation auflisten
+      description: Nur Wehrführung.
+      responses:
+        '200':
+          description: Benutzer, sortiert nach Name und ID.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  allOf:
+                    - $ref: '#/components/schemas/User'
+                    - type: object
+                      required: [unit_ids, unit_names, loginHistory]
+                      properties:
+                        unit_ids: {$ref: '#/components/schemas/Ids'}
+                        unit_names: {type: string}
+                        loginHistory:
+                          description: Höchstens die neueste Anmeldung der letzten 90 Tage.
+                          type: array
+                          maxItems: 1
+                          items: {type: string, format: date-time}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [Verwaltung]
+      summary: Benutzer einladen
+      description: Nur Wehrführung. Sendet eine siebentägige Einladung, kein Startpasswort.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UserInput'}
+      responses:
+        '201': {$ref: '#/components/responses/Created'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        default: {$ref: '#/components/responses/Error'}
+  /users/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [Verwaltung]
+      summary: Benutzer ändern
+      description: Nur Wehrführung. Die letzte Wehrführung bleibt erhalten.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/UserInput'
+                - type: object
+                  properties:
+                    password:
+                      description: Fehlend, null oder leer lässt das Passwort unverändert.
+                      anyOf:
+                        - $ref: '#/components/schemas/NewPassword'
+                        - enum: ['', null]
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Error'}
+  /users/{id}/invitation:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Verwaltung]
+      summary: Fremden Zugang zurücksetzen und neu einladen
+      description: Nur Wehrführung, nicht für den eigenen Zugang. Widerruf erst bei erfolgreicher Mailannahme.
+      requestBody: {$ref: '#/components/requestBodies/Empty'}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        default: {$ref: '#/components/responses/Error'}
+  /incidents:
+    get:
+      tags: [Einsätze]
+      summary: Sichtbare Einsätze auflisten
+      responses:
+        '200':
+          description: Einsätze nach Alarmierungszeit und ID absteigend.
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Incident'}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [Einsätze]
+      summary: Manuellen Einsatz anlegen
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, startedAt, unitIds]
+              properties:
+                title: {type: string, minLength: 1, maxLength: 300}
+                startedAt: {$ref: '#/components/schemas/InputDateTime'}
+                unitIds:
+                  type: array
+                  minItems: 1
+                  items: {$ref: '#/components/schemas/IdInput'}
+                address: {type: [string, 'null'], maxLength: 500}
+      responses:
+        '201': {$ref: '#/components/responses/CreatedWithWarning'}
+        default: {$ref: '#/components/responses/Error'}
+  /incidents/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    delete:
+      tags: [Einsätze]
+      summary: Manuellen Einsatz dauerhaft ausblenden
+      description: Wehrführung organisationsweit; Einheitsführung nur bei ausschließlicher Zuordnung zur eigenen Einheit und ohne Bericht. DIVERA-Einsätze sind ausgeschlossen. Daten bleiben gespeichert.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RevisionInput'}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Error'}
+  /incidents/{id}/exercise:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [Einsätze]
+      summary: Einsatz als Übung kennzeichnen oder Kennzeichnung entfernen
+      description: Wehrführung organisationsweit; Einheitsführung und Führungskräfte bei beteiligter eigener Einheit. Ein identischer Wert erzeugt keinen neuen Verlaufseintrag.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/RevisionInput'
+                - type: object
+                  required: [isExercise]
+                  properties:
+                    isExercise: {type: boolean}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Error'}
+  /incidents/{id}/exercise-history:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Einsätze]
+      summary: Verlauf der Übungskennzeichnung eines sichtbaren Einsatzes abrufen
+      responses:
+        '200':
+          description: Änderungen mit Akteurssnapshot in chronologischer Reihenfolge.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  allOf:
+                    - $ref: '#/components/schemas/HistoryActor'
+                    - type: object
+                      required: [old_value, new_value]
+                      properties:
+                        old_value: {type: boolean}
+                        new_value: {type: boolean}
+        default: {$ref: '#/components/responses/Error'}
+  /incidents/{id}/reports:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Berichte]
+      summary: Sichtbare Einheitsberichte eines Einsatzes auflisten
+      responses:
+        '200':
+          description: Berichte nach Erstellungszeit und ID. Bei Einschränkung erhält nur die Wehrführung den Bericht.
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Report'}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [Berichte]
+      summary: Einheitsbericht anlegen
+      description: Für eine alarmierte und erlaubte Einheit ohne bereits vorhandenen Bericht.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/ReportInput'
+                - type: object
+                  required: [unitId]
+                  properties:
+                    unitId: {$ref: '#/components/schemas/IdInput'}
+      responses:
+        '201': {$ref: '#/components/responses/Created'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Error'}
+  /reports/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [Berichte]
+      summary: Einheitsbericht vollständig aktualisieren
+      description: Nur ursprünglicher Autor in `author_draft` oder zuständige Einheitsführung in `unit_review`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/ReportInput'
+                - $ref: '#/components/schemas/RevisionInput'
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Error'}
+  /reports/{id}/restricted:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [Berichte]
+      summary: Berichtszugriff einschränken oder wieder freigeben
+      description: Nur Wehrführung in `wehr_review`. Vor einer Rückgabe muss die Einschränkung aufgehoben werden.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/RevisionInput'
+                - type: object
+                  required: [isRestricted]
+                  properties:
+                    isRestricted: {type: boolean}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Error'}
+  /reports/{id}/submit-to-unit:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Berichte]
+      summary: Bericht an die Einheitsführung übergeben
+      description: Nur ursprünglicher Autor (Führungskraft) in `author_draft`.
+      requestBody: {$ref: '#/components/requestBodies/Submit'}
+      responses:
+        '200': {$ref: '#/components/responses/OkWithWarning'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Error'}
+  /reports/{id}/return-to-author:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Berichte]
+      summary: Bericht an den ursprünglichen Autor zurückgeben
+      description: Nur zuständige Einheitsführung aus `unit_review`; Kommentar erforderlich.
+      requestBody: {$ref: '#/components/requestBodies/Return'}
+      responses:
+        '200': {$ref: '#/components/responses/OkWithWarning'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Error'}
+  /reports/{id}/submit-to-command:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Berichte]
+      summary: Bericht an die Wehrführung übergeben
+      description: Nur zuständige Einheitsführung aus `unit_review`.
+      requestBody: {$ref: '#/components/requestBodies/Submit'}
+      responses:
+        '200': {$ref: '#/components/responses/OkWithWarning'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Error'}
+  /reports/{id}/return-to-unit:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Berichte]
+      summary: Bericht an die Einheitsführung zurückgeben
+      description: Nur Wehrführung aus `wehr_review`; Bericht muss uneingeschränkt sein, Kommentar erforderlich.
+      requestBody: {$ref: '#/components/requestBodies/Return'}
+      responses:
+        '200': {$ref: '#/components/responses/OkWithWarning'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Error'}
+  /incidents/{id}/consolidation:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [Berichte]
+      summary: Gesamtbericht speichern
+      description: Nur Wehrführung. Alle alarmierten Einheiten müssen in `wehr_review` sein; alle aktuellen Quellberichte müssen mit ihren geladenen Revisionen vorliegen.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/RevisionInput'
+                - type: object
+                  required: [text, reportVersions]
+                  properties:
+                    text: {type: string, minLength: 1, maxLength: 10000}
+                    reportVersions:
+                      type: array
+                      items:
+                        allOf:
+                          - $ref: '#/components/schemas/RevisionInput'
+                          - type: object
+                            required: [id]
+                            properties:
+                              id: {$ref: '#/components/schemas/IdInput'}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Error'}
+  /reports/{id}/pdf:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Berichte]
+      summary: Sichtbaren Einheitsbericht als PDF abrufen
+      responses:
+        '200': {$ref: '#/components/responses/Pdf'}
+        '422': {$ref: '#/components/responses/PdfEncodingError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        default: {$ref: '#/components/responses/Error'}
+  /incidents/{id}/pdf:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Einsätze]
+      summary: Sichtbare Einsatzakte als PDF abrufen
+      description: Enthält nur für den Benutzer sichtbare Berichte.
+      responses:
+        '200': {$ref: '#/components/responses/Pdf'}
+        '422': {$ref: '#/components/responses/PdfEncodingError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        default: {$ref: '#/components/responses/Error'}
+  /incidents/{id}/consolidation/pdf:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Berichte]
+      summary: Abgeschlossenen Gesamtbericht als PDF abrufen
+      description: Nur Wehrführung, erst nach Konsolidierung.
+      responses:
+        '200': {$ref: '#/components/responses/Pdf'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/PdfEncodingError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        default: {$ref: '#/components/responses/Error'}
+  /units/{id}/divera:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [DIVERA]
+      summary: DIVERA-Alarme und Fahrzeuge einer erlaubten Einheit abrufen
+      parameters:
+        - name: summary
+          in: query
+          description: Bei `1` wird keine Fahrzeugauflösung vorgenommen.
+          schema: {type: string, enum: ['0', '1'], default: '0'}
+      responses:
+        '200':
+          description: Extern gelieferte Alarme und aufgelöste Fahrzeuge.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [alarms, vehicles]
+                properties:
+                  alarms: {type: array, items: {$ref: '#/components/schemas/DiveraAlarm'}}
+                  vehicles: {type: array, items: {$ref: '#/components/schemas/AlarmVehicle'}}
+        '502': {$ref: '#/components/responses/DiveraError'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      tags: [DIVERA]
+      summary: DIVERA-Access-Key lokal speichern
+      description: Nur Wehrführung oder zuständige Einheitsführung. Der Schlüssel wird nie zurückgegeben.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accessKey]
+              properties:
+                accessKey: {type: string, minLength: 1, maxLength: 500, writeOnly: true}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        default: {$ref: '#/components/responses/Error'}
+  /units/{id}/divera/import:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [DIVERA]
+      summary: Einen DIVERA-Alarm lokal importieren
+      description: Liest den Alarm serverseitig anhand der DIVERA-ID. Ein Neuimport überschreibt keine eingefrorenen Einsatzdaten.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: {type: string, minLength: 1, maxLength: 200, description: Opake DIVERA-ID statt lokaler ID.}
+      responses:
+        '201': {$ref: '#/components/responses/CreatedWithWarning'}
+        '502': {$ref: '#/components/responses/DiveraError'}
+        default: {$ref: '#/components/responses/Error'}
+  /units/{id}/divera/members/sync:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [DIVERA]
+      summary: Mitglieder und Qualifikationen lokal synchronisieren
+      description: Nur Wehrführung oder zuständige Einheitsführung.
+      requestBody: {$ref: '#/components/requestBodies/Empty'}
+      responses:
+        '200':
+          description: Synchronisierte Stammdaten.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [members, qualifications, count]
+                properties:
+                  members: {$ref: '#/components/schemas/Count'}
+                  qualifications: {$ref: '#/components/schemas/Count'}
+                  count: {$ref: '#/components/schemas/Count', description: Identisch mit `members`.}
+        '502': {$ref: '#/components/responses/DiveraError'}
+        default: {$ref: '#/components/responses/Error'}
+  /units/{id}/divera/vehicles/sync:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [DIVERA]
+      summary: Fahrzeugstamm lokal synchronisieren
+      description: Nur Wehrführung oder zuständige Einheitsführung.
+      requestBody: {$ref: '#/components/requestBodies/Empty'}
+      responses:
+        '200':
+          description: Synchronisierte Stammdaten.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [vehicles, count]
+                properties:
+                  vehicles: {$ref: '#/components/schemas/Count'}
+                  count: {$ref: '#/components/schemas/Count', description: Identisch mit `vehicles`.}
+        '502': {$ref: '#/components/responses/DiveraError'}
+        default: {$ref: '#/components/responses/Error'}
+  /units/{id}/divera/sync:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [DIVERA]
+      summary: Stammdaten und alle gelieferten Alarme lokal synchronisieren
+      description: Nur Wehrführung oder zuständige Einheitsführung. Alle externen DIVERA-Aufrufe bleiben lesend.
+      requestBody: {$ref: '#/components/requestBodies/Empty'}
+      responses:
+        '200':
+          description: Abgleich gespeichert, ggf. mit Warnung über historische Abweichungen oder fehlgeschlagene Benachrichtigungen.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [members, qualifications, vehicles, incidentsCreated, incidentsUpdated, incidentsUnchanged, incidentsWithDifferences, assignmentsCreated]
+                properties:
+                  members: {$ref: '#/components/schemas/Count'}
+                  qualifications: {$ref: '#/components/schemas/Count'}
+                  vehicles: {$ref: '#/components/schemas/Count'}
+                  incidentsCreated: {$ref: '#/components/schemas/Count'}
+                  incidentsUpdated: {$ref: '#/components/schemas/Count'}
+                  incidentsUnchanged: {$ref: '#/components/schemas/Count'}
+                  incidentsWithDifferences: {$ref: '#/components/schemas/Count', description: Kann sich mit aktualisierten oder unveränderten Einsätzen überschneiden.}
+                  assignmentsCreated: {$ref: '#/components/schemas/Count'}
+                  warning: {type: string}
+        '502': {$ref: '#/components/responses/DiveraError'}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-session
+      description: Vom Browser nach der Anmeldung automatisch gesendet; kein manuell einzugebender API-Schlüssel.
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      description: Positive lokale ID ohne führende Nullen.
+      schema: {$ref: '#/components/schemas/Id'}
+  requestBodies:
+    Empty:
+      required: true
+      description: Kein fachlicher Nutzinhalt erforderlich; ein leeres JSON-Objekt mit application/json senden.
+      content:
+        application/json:
+          schema: {type: object}
+          example: {}
+    Submit:
+      required: true
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/RevisionInput'
+              - type: object
+                properties:
+                  comment: {type: [string, 'null'], maxLength: 2000, description: Wird bei Übergaben nicht gespeichert.}
+    Return:
+      required: true
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/RevisionInput'
+              - type: object
+                required: [comment]
+                properties:
+                  comment: {type: string, minLength: 1, maxLength: 2000}
+  responses:
+    Ok:
+      description: Vorgang erfolgreich.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Ok'}
+    OkWithWarning:
+      description: Übergang gespeichert, ggf. mit Warnung über fehlgeschlagene Benachrichtigung.
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Ok'
+              - type: object
+                properties:
+                  warning: {type: string}
+    Created:
+      description: Ressource angelegt.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Identifier'}
+    CreatedWithWarning:
+      description: Vorgang gespeichert, ggf. mit Warnung.
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Identifier'
+              - type: object
+                properties:
+                  warning: {type: string}
+    Pdf:
+      description: PDF-Datei.
+      headers:
+        Content-Disposition:
+          description: Dateiname für den Download.
+          schema: {type: string}
+      content:
+        application/pdf: {}
+    Error:
+      description: Fehler mit deutscher Meldung.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Conflict:
+      description: Fachlicher Konflikt, z. B. veraltete Revision, Duplikat oder unzulässiger Workflowstand.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    PdfEncodingError:
+      description: Der PDF-Renderer kann enthaltene Zeichen nicht verlustfrei darstellen.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    DiveraError:
+      description: Fehlgeschlagene oder ungültige DIVERA-Antwort.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Unavailable:
+      description: Konfiguration unvollständig oder benötigter Dienst nicht verfügbar.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      additionalProperties: false
+      properties:
+        error: {type: string}
+    Ok:
+      type: object
+      required: [ok]
+      properties:
+        ok: {type: boolean, const: true}
+    Identifier:
+      type: object
+      required: [id]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+    Id:
+      type: integer
+      minimum: 1
+      maximum: 9007199254740991
+    IdInput:
+      description: Positive lokale ID; Dezimalstrings haben dieselbe Obergrenze wie Integer (ggf. niedriger durch PHP_INT_MAX).
+      oneOf:
+        - $ref: '#/components/schemas/Id'
+        - type: string
+          pattern: '^[1-9][0-9]{0,15}$'
+    Ids:
+      type: array
+      items: {$ref: '#/components/schemas/Id'}
+    Revision:
+      type: integer
+      minimum: 1
+      maximum: 4294967295
+    RevisionInput:
+      type: object
+      required: [revision]
+      properties:
+        revision: {$ref: '#/components/schemas/Revision', description: Zuletzt geladene Revision; bei Abweichung 409 ohne Änderung.}
+    Count:
+      type: integer
+      minimum: 0
+    Flag:
+      type: integer
+      enum: [0, 1]
+    Texts:
+      type: array
+      items: {type: string}
+    Name:
+      type: string
+      minLength: 1
+      maxLength: 200
+    Email:
+      type: string
+      format: email
+      maxLength: 320
+    EmailAddress:
+      type: object
+      required: [email]
+      properties:
+        email: {$ref: '#/components/schemas/Email'}
+    Password:
+      type: string
+      format: password
+      maxLength: 200
+      pattern: '^[^\u0000]*$'
+      writeOnly: true
+    NewPassword:
+      $ref: '#/components/schemas/Password'
+      minLength: 10
+    ResetLink:
+      type: object
+      required: [token]
+      properties:
+        token: {type: string, pattern: '^[a-f0-9]{64}$', writeOnly: true}
+    Role:
+      type: string
+      enum: [wehrleitung, einheitsleitung, fuehrungskraft]
+    InputDateTime:
+      type: string
+      format: date-time
+      pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{1,3}Z$'
+      examples: ['2026-08-22T18:00:00.000Z']
+    NullableDateTime:
+      type: [string, 'null']
+      format: date-time
+    OptionalInputDateTime:
+      anyOf:
+        - $ref: '#/components/schemas/InputDateTime'
+        - enum: ['', null]
+    User:
+      type: object
+      required: [id, name, email, role]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        name: {type: string}
+        email: {$ref: '#/components/schemas/Email'}
+        role: {$ref: '#/components/schemas/Role'}
+    UserInput:
+      type: object
+      required: [name, email, role]
+      description: Wehrführung ohne Einheitszuordnung, Einheitsführung exakt eine, Führungskraft mindestens eine. `unitIds` hat Vorrang vor `unitId`.
+      properties:
+        name: {$ref: '#/components/schemas/Name'}
+        email: {$ref: '#/components/schemas/Email'}
+        role: {$ref: '#/components/schemas/Role'}
+        unitIds:
+          type: [array, 'null']
+          items: {$ref: '#/components/schemas/IdInput'}
+        unitId:
+          description: Kompatibler Einzelwert bei fehlender oder null-Liste.
+          anyOf:
+            - $ref: '#/components/schemas/IdInput'
+            - type: 'null'
+    Unit:
+      type: object
+      required: [id, name]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        name: {type: string}
+    Member:
+      type: object
+      required: [id, name, divera_id, active, qualifications]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        name: {type: string}
+        divera_id: {type: string}
+        active: {$ref: '#/components/schemas/Flag'}
+        qualifications: {type: string, description: Zusammengefasster Anzeigetext.}
+    Vehicle:
+      type: object
+      required: [id, divera_id, name, shortname, fullname]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        divera_id: {type: string}
+        name: {type: string}
+        shortname: {type: string}
+        fullname: {type: string}
+    AlarmVehicle:
+      type: object
+      required: [id, name, shortname, fullname, own]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        shortname: {type: string}
+        fullname: {type: string}
+        own: {type: boolean}
+    DiveraAlarm:
+      type: object
+      required: [id, foreignId, date, title, startedAt, text, address, lat, lng, remark, patient, caller, vehicles]
+      properties:
+        id: {type: string}
+        foreignId: {type: string}
+        date: {type: [number, 'null']}
+        title: {type: string}
+        startedAt: {type: string, format: date-time}
+        text: {type: string}
+        address: {type: string}
+        lat: {type: [number, 'null']}
+        lng: {type: [number, 'null']}
+        remark: {type: string}
+        patient: {type: string}
+        caller: {type: string}
+        vehicles: {type: array, items: {$ref: '#/components/schemas/AlarmVehicle'}}
+    Incident:
+      type: object
+      required: [id, organization_id, divera_id, foreign_id, divera_date, title, started_at, message, address, lat, lng, remark, patient, caller, consolidated_at, is_exercise, revision, units, reportStatus, canDelete, assignments]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        organization_id: {$ref: '#/components/schemas/Id'}
+        divera_id: {type: [string, 'null']}
+        foreign_id: {type: string}
+        divera_date: {type: [integer, 'null']}
+        title: {type: string}
+        started_at: {type: string, format: date-time}
+        message: {type: string}
+        address: {type: string}
+        lat: {type: [number, 'null']}
+        lng: {type: [number, 'null']}
+        remark: {type: string}
+        patient: {type: string}
+        caller: {type: string}
+        consolidated_at: {$ref: '#/components/schemas/NullableDateTime'}
+        consolidated_text: {type: string, description: Nur für Wehrführung enthalten.}
+        is_exercise: {type: boolean}
+        revision: {$ref: '#/components/schemas/Revision'}
+        units: {type: string}
+        reportStatus:
+          type: object
+          required: [key, label, pendingUnits]
+          properties:
+            key:
+              type: string
+              enum: [completed, reports_pending, ready, awaiting_report, review_required, submitted, report_required, report_exists]
+            label: {type: string}
+            pendingUnits: {$ref: '#/components/schemas/Texts'}
+        canDelete: {type: boolean}
+        assignments:
+          type: array
+          items:
+            type: object
+            required: [unitId, vehicles, hasReport, reportRestricted]
+            properties:
+              unitId: {$ref: '#/components/schemas/Id'}
+              vehicles:
+                type: array
+                items:
+                  description: Historischer Fahrzeugtext oder gespeichertes Fahrzeugobjekt.
+                  oneOf:
+                    - type: string
+                    - type: object
+                      properties:
+                        id: {type: string}
+                        name: {type: string}
+                        shortname: {type: string}
+                        fullname: {type: string}
+                        own: {type: boolean}
+              hasReport: {$ref: '#/components/schemas/Flag'}
+              reportRestricted: {type: boolean}
+              reportAuthorName: {type: string, description: Ggf. Name einer anderen Führungskraft bei uneingeschränktem Bericht.}
+    HistoryActor:
+      type: object
+      required: [actor_name, actor_role, created_at]
+      properties:
+        actor_name: {type: string}
+        actor_role: {$ref: '#/components/schemas/Role'}
+        created_at: {type: string, format: date-time}
+    Party:
+      type: object
+      properties:
+        name: {type: string, maxLength: 200}
+        phone: {type: string, maxLength: 200}
+        address: {type: string, maxLength: 500}
+    Command:
+      type: object
+      properties:
+        rank: {type: string, maxLength: 200}
+        name: {type: string, maxLength: 200}
+        additionalRank: {type: string, maxLength: 200}
+        additionalName: {type: string, maxLength: 200}
+    Classification:
+      type: object
+      properties:
+        site: {$ref: '#/components/schemas/Texts'}
+        cause: {$ref: '#/components/schemas/Texts'}
+        technical: {$ref: '#/components/schemas/Texts'}
+    CrewTarget:
+      type: string
+      enum: [vehicle, without_vehicle, on_scene]
+    CrewRole:
+      type: string
+      enum: [maschinist, einheitsfuehrer, besatzung]
+    ReportStatus:
+      type: string
+      enum: [author_draft, unit_review, wehr_review]
+    ReportInput:
+      type: object
+      required: [runningNumber, narrative, incidentType, endedAt]
+      description: Alarmierungszeit stammt unveränderlich aus dem Einsatz. Alle gesetzten Zeitpunkte müssen chronologisch sein.
+      properties:
+        runningNumber: {type: string, minLength: 1, maxLength: 50}
+        narrative: {type: string, minLength: 1, maxLength: 10000}
+        incidentType: {type: string, description: Einer der Werte aus `/options`.}
+        endedAt: {$ref: '#/components/schemas/InputDateTime'}
+        departedAt: {$ref: '#/components/schemas/OptionalInputDateTime'}
+        arrivedAt: {$ref: '#/components/schemas/OptionalInputDateTime'}
+        damagedParty:
+          anyOf:
+            - $ref: '#/components/schemas/Party'
+            - type: 'null'
+        damagingParty:
+          anyOf:
+            - $ref: '#/components/schemas/Party'
+            - type: 'null'
+        incidentCommand:
+          anyOf:
+            - $ref: '#/components/schemas/Command'
+            - type: 'null'
+        classification:
+          type: [object, 'null']
+          description: Zulässige Werte aus `/options`. Fehlende oder null-Gruppen werden geleert.
+          properties:
+            site: {type: [array, 'null'], items: {type: string}}
+            cause: {type: [array, 'null'], items: {type: string}}
+            technical: {type: [array, 'null'], items: {type: string}}
+        additionalVehicles:
+          type: [array, 'null']
+          items: {type: string}
+          description: Bezeichnungen eigener Fahrzeuge aus dem Stamm der Einheit.
+        crew:
+          type: [array, 'null']
+          description: Jedes Mitglied höchstens einmal. Pro Fahrzeug nur je ein Maschinist und Einheitsführer; fahrzeuglos nur Besatzung.
+          items:
+            type: object
+            required: [memberId]
+            properties:
+              memberId: {$ref: '#/components/schemas/IdInput'}
+              vehicle: {type: [string, 'null'], maxLength: 200, description: Eigene Fahrzeugbezeichnung für `vehicle`; sonst leer.}
+              target:
+                description: Ohne Ziel oder bei leerem Ziel aus `vehicle` abgeleitet.
+                anyOf:
+                  - $ref: '#/components/schemas/CrewTarget'
+                  - enum: ['', null]
+              role:
+                description: Fehlend oder null bedeutet `besatzung`.
+                anyOf:
+                  - $ref: '#/components/schemas/CrewRole'
+                  - type: 'null'
+    Report:
+      type: object
+      required: [id, incident_id, unit_id, author_id, author_name, unit_name, report_year, running_number, damaged_party, damaging_party, incident_command, narrative, vehicles, personnel, alarmed_at, departed_at, arrived_at, ended_at, incident_type, classification, status, is_restricted, created_at, updated_at, released_at, revision, crew, history, additionalVehicles, editable, duration_minutes]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        incident_id: {$ref: '#/components/schemas/Id'}
+        unit_id: {$ref: '#/components/schemas/Id'}
+        author_id: {$ref: '#/components/schemas/Id'}
+        author_name: {type: string, description: Historischer Autorenname.}
+        unit_name: {type: string}
+        report_year: {type: [integer, 'null']}
+        running_number: {type: [string, 'null']}
+        damaged_party: {$ref: '#/components/schemas/Party'}
+        damaging_party: {$ref: '#/components/schemas/Party'}
+        incident_command: {$ref: '#/components/schemas/Command'}
+        narrative: {type: string}
+        vehicles: {type: string}
+        personnel: {type: string}
+        alarmed_at: {$ref: '#/components/schemas/NullableDateTime'}
+        departed_at: {$ref: '#/components/schemas/NullableDateTime'}
+        arrived_at: {$ref: '#/components/schemas/NullableDateTime'}
+        ended_at: {$ref: '#/components/schemas/NullableDateTime'}
+        incident_type: {type: string}
+        classification: {$ref: '#/components/schemas/Classification'}
+        status: {$ref: '#/components/schemas/ReportStatus'}
+        is_restricted: {type: boolean}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        released_at: {$ref: '#/components/schemas/NullableDateTime'}
+        revision: {$ref: '#/components/schemas/Revision'}
+        editable: {type: boolean}
+        duration_minutes: {type: [integer, 'null']}
+        additionalVehicles: {$ref: '#/components/schemas/Texts'}
+        crew:
+          type: array
+          items:
+            type: object
+            required: [memberId, name, vehicle, target, role]
+            properties:
+              memberId: {$ref: '#/components/schemas/Id'}
+              name: {type: string, description: Historischer Besatzungsname.}
+              vehicle: {type: string}
+              target: {$ref: '#/components/schemas/CrewTarget'}
+              role: {$ref: '#/components/schemas/CrewRole'}
+        history:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/HistoryActor'
+              - type: object
+                required: [from_status, to_status, comment]
+                properties:
+                  from_status:
+                    anyOf:
+                      - $ref: '#/components/schemas/ReportStatus'
+                      - type: 'null'
+                  to_status: {$ref: '#/components/schemas/ReportStatus'}
+                  comment: {type: [string, 'null']}
+    SystemStatus:
+      type: object
+      required: [application, database, email, units, users]
+      properties:
+        application:
+          type: object
+          required: [url, buildId, phpVersion, setupConfigured]
+          properties:
+            url: {type: string}
+            buildId: {type: string}
+            phpVersion: {type: string}
+            setupConfigured: {type: boolean}
+        database:
+          type: object
+          required: [status]
+          properties:
+            status: {type: string}
+            name: {type: string}
+            serverVersion: {type: string}
+        email:
+          type: object
+          required: [configured, transport, from]
+          properties:
+            configured: {type: boolean}
+            transport: {type: string}
+            from: {type: string}
+            host: {type: string}
+            port: {type: [integer, 'null']}
+            username: {type: string}
+            error: {type: string}
+        units:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/Unit'
+              - type: object
+                required: [diveraConfigured]
+                properties:
+                  diveraConfigured: {type: boolean}
+        users:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/User'
+              - type: object
+                required: [units]
+                properties:
+                  units: {type: string}
+    Statistics:
+      type: object
+      required: [range, scope, unit, units, totals, alarmedVehicles, additionalVehicles, members, years, months, weekdays, workPeriods, dayPeriods, periods]
+      properties:
+        range:
+          type: object
+          required: [from, to, timezone]
+          properties:
+            from: {type: string, format: date}
+            to: {type: string, format: date}
+            timezone: {type: string}
+        scope: {type: string, enum: [unit, organization]}
+        unit:
+          anyOf:
+            - $ref: '#/components/schemas/Unit'
+            - type: 'null'
+        units:
+          type: array
+          description: Einheitenvergleich, leer bei Auswertung einer einzelnen Einheit.
+          items:
+            allOf:
+              - $ref: '#/components/schemas/Unit'
+              - $ref: '#/components/schemas/StatisticsCounts'
+        totals:
+          allOf:
+            - $ref: '#/components/schemas/StatisticsCounts'
+            - type: object
+              required: [regularIncidents, exercises]
+              properties:
+                regularIncidents: {$ref: '#/components/schemas/Count'}
+                exercises: {$ref: '#/components/schemas/Count'}
+        alarmedVehicles:
+          allOf:
+            - $ref: '#/components/schemas/StatisticsRanking'
+            - type: array
+              items:
+                type: object
+                required: [own]
+                properties:
+                  own: {type: boolean, const: true}
+        additionalVehicles: {$ref: '#/components/schemas/StatisticsRanking'}
+        members: {$ref: '#/components/schemas/StatisticsRanking'}
+        years: {$ref: '#/components/schemas/StatisticsSeries'}
+        months: {$ref: '#/components/schemas/StatisticsSeries'}
+        weekdays: {$ref: '#/components/schemas/StatisticsSeries'}
+        workPeriods:
+          type: object
+          required: [workday, weekend]
+          properties:
+            workday: {$ref: '#/components/schemas/Count'}
+            weekend: {$ref: '#/components/schemas/Count'}
+        dayPeriods:
+          type: object
+          required: [day, night]
+          properties:
+            day: {$ref: '#/components/schemas/Count'}
+            night: {$ref: '#/components/schemas/Count'}
+        periods:
+          type: object
+          required: [timezone, dayStart, nightStart, weekendStartDay, weekendStart, weekendEndDay, weekendEnd]
+          properties:
+            timezone: {type: string}
+            dayStart: {type: string}
+            nightStart: {type: string}
+            weekendStartDay: {type: integer}
+            weekendStart: {type: string}
+            weekendEndDay: {type: integer}
+            weekendEnd: {type: string}
+    StatisticsCounts:
+      type: object
+      required: [incidents, reports, crewAssignments, averageCrew]
+      properties:
+        incidents: {$ref: '#/components/schemas/Count'}
+        reports: {$ref: '#/components/schemas/Count'}
+        crewAssignments: {$ref: '#/components/schemas/Count'}
+        averageCrew: {type: [number, 'null'], description: Null ohne Berichte.}
+    StatisticsRanking:
+      type: array
+      items:
+        type: object
+        required: [name, count]
+        properties:
+          name: {type: string}
+          unitName: {type: string, description: Fahrzeug-Einheitsname in der Organisationsauswertung.}
+          count: {$ref: '#/components/schemas/Count'}
+    StatisticsSeries:
+      type: array
+      items:
+        type: object
+        required: [key, count]
+        properties:
+          key: {type: string, description: Jahr, Jahr-Monat oder ISO-Wochentag als Text.}
+          count: {$ref: '#/components/schemas/Count'}
