@@ -828,7 +828,8 @@ components:
       schema: {$ref: '#/components/schemas/Id'}
   requestBodies:
     Empty:
-      description: Kein Nutzinhalt erforderlich. Bei einem Body ein JSON-Objekt senden.
+      required: true
+      description: Kein fachlicher Nutzinhalt erforderlich; ein leeres JSON-Objekt mit application/json senden.
       content:
         application/json:
           schema: {type: object}
