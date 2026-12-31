@@ -1794,6 +1794,19 @@ curl --insecure --silent --fail --cookie "$session_cookie=$force_token" \
 test "$(MYSQL_PWD="$DB_PASSWORD" mysql "${mysql_tls_args[@]}" --host="$db_host" --user="$DB_USER" --batch --skip-column-names \
   einsatzberichte --execute="SELECT r.ended_at='2026-08-23T00:30:00.000Z' AND r.alarmed_at=i.started_at FROM reports r JOIN incidents i ON i.id=r.incident_id WHERE r.id=$report_id_int")" = 1
 
+# Szenario: Nachalarmierung bei einem manuellen Einsatz
+# Gegeben: Zu einem manuell angelegten Einsatz existiert ein bearbeitbarer Bericht.
+# Wenn: Die Führungskraft sendet eine eigene Alarmierungszeit der Einheit.
+# Dann: Die API weist die Nachalarmierung ab.
+manual_unit_alarm=$(printf '%s' "$next_day_payload" | php -r '
+  $data=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
+  $data["unitAlarmedAt"]="2026-08-22T18:01:00.000Z";
+  echo json_encode($data,JSON_THROW_ON_ERROR);
+')
+test "$(curl --insecure --silent --output /dev/null --write-out '%{http_code}' \
+  --cookie "$session_cookie=$force_token" --header 'Content-Type: application/json' --request PUT \
+  --data "$(report_data "$manual_unit_alarm")" "$base_url/api/reports/$report_id")" = 400
+
 # Szenario: Abgebrochener Einsatz ohne Ausrücke- und Eintreffzeit
 # Gegeben: Ein Bericht enthält optionale Ausrücke- und Eintreffzeiten.
 # Wenn: Die Führungskraft leert die beiden Zeitpunkte und speichert mit aktueller Revision.
@@ -3016,8 +3029,30 @@ historical_ids=$(FORCE_COOKIE="$session_cookie=$force_token" COMMAND_COOKIE="$se
   $earlyWarning=$import($earlyUnit);
   $warn($earlyWarning,$id);
   assert(str_contains($earlyWarning["warning"],"Fahrzeugliste") && $state($id)===$frozen);
+  // Szenario: Berichtsbezogene Nachalarmierung über den Jahreswechsel
+  // Gegeben: Der DIVERA-Einsatz wurde im alten Jahr alarmiert, die Einheit erst im neuen Jahr.
+  // Wenn: Der Entwurf erhält eine zu frühe, eine nach dem Einsatzende liegende und schließlich die richtige Alarmierungszeit.
+  // Dann: Ungültige Zeiten ändern nichts; richtige Zeiten bestimmen die Dauer einschließlich Sekundenbruchteilen, nicht Einsatzjahr oder Einsatzzeit.
   $payload["revision"]=$readReport($id)["revision"];
+  $alarmState=$state($id);
+  foreach(["2026-12-31T22:44:59.999Z","2027-01-01T02:01:00.000Z",[]] as $wrongAlarm) {
+    $call("/api/reports/$reportId","PUT",$payload+["unitAlarmedAt"=>$wrongAlarm],null,400);
+    assert($state($id)===$alarmState);
+  }
+  $unitAlarm="2026-12-31T23:15:30.250Z";
+  $call("/api/reports/$reportId","PUT",$payload+["unitAlarmedAt"=>$unitAlarm]);
+  $delayed=$readReport($id);
+  assert($delayed["alarmed_at"]===$unitAlarm && $delayed["duration_minutes"]===164 && $delayed["report_year"]===2026);
+  assert($state($id)["incident"]["started_at"]==="2026-12-31T22:45:00.000Z");
+  // Szenario: Berichtszeit bei alten Clients und nach explizitem Zurücksetzen
+  // Gegeben: Der Entwurf enthält eine spätere Alarmierungszeit.
+  // Wenn: Erst fehlt das Feld beim Speichern, dann wird es mit null zurückgesetzt.
+  // Dann: Ein alter Client behält die Berichtszeit und nur die ausdrückliche Rücksetzung verwendet die gemeinsame Alarmierung.
+  $payload["revision"]=$delayed["revision"];
   $call("/api/reports/$reportId","PUT",$payload);
+  assert($readReport($id)["alarmed_at"]===$unitAlarm);
+  $payload["revision"]=$readReport($id)["revision"];
+  $call("/api/reports/$reportId","PUT",$payload+["unitAlarmedAt"=>null]);
   assert($readReport($id)["report_year"]===2026 && $readReport($id)["alarmed_at"]==="2026-12-31T22:45:00.000Z");
 
   // Szenario: Historische Namen nach Stammdatenänderungen
@@ -3127,10 +3162,15 @@ historical_ids=$(FORCE_COOKIE="$session_cookie=$force_token" COMMAND_COOKIE="$se
   assert($assigned["assignments"][2]===$completed["assignments"][1]);
   assert(array_column(json_decode($assigned["assignments"][1]["vehicles"],true,512,JSON_THROW_ON_ERROR),"id")===["v2"]);
   $call("/api/incidents/$id/consolidation","PUT",$loaded,$command,409);
+  // Szenario: Erstanlage für später alarmierte Einheit
+  // Gegeben: Eine zweite Einheit ist demselben eingefrorenen Einsatz zugeordnet.
+  // Wenn: Ihr erster Bericht erhält eine eigene Alarmierungszeit.
+  // Dann: Nur dieser Bericht übernimmt die Nachalarmierung; das gemeinsame Einsatzjahr bleibt erhalten.
   $nextPayload["unitId"]=$second;
-  $secondReport=$call("/api/incidents/$id/reports","POST",$nextPayload,$command,201)["id"];
+  $secondReport=$call("/api/incidents/$id/reports","POST",$nextPayload+["unitAlarmedAt"=>$unitAlarm],$command,201)["id"];
   $secondStored=one("SELECT alarmed_at,report_year FROM reports WHERE id=?",[$secondReport]);
-  assert((int)$secondStored["report_year"]===2026 && $secondStored["alarmed_at"]==="2026-12-31T22:45:00.000Z");
+  assert((int)$secondStored["report_year"]===2026 && $secondStored["alarmed_at"]===$unitAlarm);
+  assert($state($id)["reports"][0]["alarmed_at"]==="2026-12-31T22:45:00.000Z");
   $call("/api/incidents/$id/consolidation","PUT",$aggregate($id),$command);
 
   // Szenario: Neue Einheit mit zwei Warnungen im Vollabgleich
@@ -3182,12 +3222,12 @@ historical_ids=$(FORCE_COOKIE="$session_cookie=$force_token" COMMAND_COOKIE="$se
   echo "$id|$reportId";
 ')
 IFS='|' read -r historical_incident_id historical_report_id <<< "$historical_ids"
-# Szenario: Historische Namen in PDFs
-# Gegeben: Stammdaten und verworfene DIVERA-Inhalte weichen vom gespeicherten Bericht ab.
+# Szenario: Historische Namen und Nachalarmierung in PDFs
+# Gegeben: Stammdaten und DIVERA-Inhalte weichen von gespeicherten Berichten ab; eine Einheit wurde nachalarmiert.
 # Wenn: Einzel- und Gesamtbericht werden als PDF exportiert.
-# Dann: Einzel- und Gesamt-PDFs verwenden historische Autor-/Besatzungs-/Fahrzeugnamen und niemals verworfene DIVERA-Inhalte.
+# Dann: PDFs nutzen historische Namen und die Alarmierungszeit der jeweiligen Einheit, nicht die verworfenen DIVERA-Inhalte.
 assert_pdf "$session_token" "/api/reports/$historical_report_id/pdf" 'Historischer Bericht 89|Führungskraft Test|Anna Beispiel|Bernd Später|HLF 20|Reserve Historisch' 'Quellpatient'
-assert_pdf "$session_token" "/api/incidents/$historical_incident_id/consolidation/pdf" 'Historischer Gesamtbericht 89|Historischer Einsatz|Anna Beispiel|Bernd Später|Reserve Historisch' 'Quellpatient'
+assert_pdf "$session_token" "/api/incidents/$historical_incident_id/consolidation/pdf" 'Historischer Gesamtbericht 89|Historischer Einsatz|Anna Beispiel|Bernd Später|Reserve Historisch|Alarmiert: 01.01.2027 00:15 Uhr|Dauer: 2 Std. 44 Min.' 'Quellpatient'
 
 # Szenario: Neutrale Passwort-Wiederherstellung
 # Gegeben: Ein bestehendes und ein unbekanntes Konto sowie ein bereits angeforderter Link.
