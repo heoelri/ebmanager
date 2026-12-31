@@ -4,6 +4,22 @@ Die API liegt unter `/api`, bei Unterverzeichnisbetrieb entsprechend unter
 `/<installation>/api`. Installation, Updates und Rollback:
 [WEBSPACE-DEPLOYMENT.md](WEBSPACE-DEPLOYMENT.md).
 
+## OpenAPI / Swagger
+
+Die maschinenlesbare [OpenAPI-3.1-Definition](openapi.yaml) lässt sich als
+lokale Datei in Swagger Editor oder andere OpenAPI-Werkzeuge importieren.
+In der Serverauswahl steht `host` für Hostname und optionalen Port,
+`basePath` ist bei Webroot-Installationen leer und sonst z. B.
+`/einsatzberichte`. Voreingestellt ist die lokale Docker-Adresse
+`https://localhost:8443/api`.
+
+Eine Swagger-Oberfläche wird nicht mit der Anwendung ausgeliefert. Für
+geschützte Live-Aufrufe im Browser muss eine selbst betriebene Swagger UI
+unter derselben Origin laufen: Der Browser sendet das `HttpOnly`-Cookie
+nach `POST /login` automatisch; ein manuelles Setzen in Swagger UI
+funktioniert nicht. Keine echten Zugangsdaten in öffentliche Editoren
+eingeben. Änderungen an der API bitte hier und in `openapi.yaml` dokumentieren.
+
 ## Transport und Typen
 
 - Produktiv ausschließlich HTTPS. Anmeldung setzt `__Host-session` (`Secure`,

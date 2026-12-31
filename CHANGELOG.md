@@ -6,6 +6,7 @@ Alle relevanten Änderungen werden ab diesem Stand in dieser Datei dokumentiert.
 
 ### Added
 
+- Eine [OpenAPI-3.1-Definition](docs/openapi.yaml) dokumentiert die Anwendungs-API für Swagger, einschließlich Cookie-Anmeldung, Rollen, Revisionskonflikten und PDF-Antworten.
 - Die Wehrführung kann Einheitsberichte revisionsgeschützt als „Eingeschränkt“ markieren. Andere Rollen sehen weiterhin Einsatz und Fahrzeuge, erhalten aber keine Berichtsdetails oder Berichtsexporte.
 - Von der Wehrführung erstellte Berichte sind für Führungskräfte und Einheitsführung der jeweiligen Einheit lesbar.
 - Personal kann im Bericht der fahrzeuglosen Kategorie „Vor Ort“ zugeordnet werden, ohne dadurch in Fahrzeuglisten oder Fahrzeugstatistiken zu erscheinen.

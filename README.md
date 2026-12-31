@@ -82,7 +82,7 @@ Bereits gespeicherte Dienstgradwerte bleiben beim Bearbeiten auswählbar, auch w
 
 - [Dokumentationsübersicht](docs/README.md)
 - [Architektur](docs/ARCHITEKTUR.md)
-- [API-Referenz](docs/API.md)
+- [API-Referenz](docs/API.md) und [OpenAPI-Definition für Swagger](docs/openapi.yaml)
 - [Deployment auf Webspace](docs/WEBSPACE-DEPLOYMENT.md)
 - [Datenmodell](DATENMODELL.md)
 - [Security Review](SECURITY-REVIEW.md)
