@@ -850,7 +850,11 @@ function reportTimeFields(prefix, incident, report) {
 function reportDetailsFields(prefix, incident, report = {}) {
   const selected = apiObject(report.classification ?? {}),
     command = apiObject(report.incident_command ?? {});
-  return `<div class="report-fields"><div class="grid"><label>DIVERA-Einsatznummer<input value="${esc(incident.foreign_id || 'Nicht vorhanden')}" readonly></label><label>Laufende Nummer<input name="runningNumber" maxlength="50" value="${esc(report.running_number)}" placeholder="z. B. 69/2026" required></label><label>Alarmiert um${incident.divera_id ? ' (aus DIVERA)' : ''}<input name="alarmedAt" type="datetime-local" ${dateTimeAttributes(report.alarmed_at || incident.started_at)} readonly></label>${reportTimeFields(prefix, incident, report)}<output class="duration" aria-live="polite">Einsatzdauer: –</output><label>Einsatzart<select name="incidentType" required><option value="">Bitte wählen</option>${incidentTypes.map(type => `<option ${report.incident_type === type ? 'selected' : ''}>${esc(type)}</option>`).join('')}</select></label></div><details class="form-section" open><summary>Einsatzleitung</summary><div class="grid"><div class="command-row"><label>Dienstgrad Gesamteinsatzleitung<select name="commandRank">${rankOptions(command.rank)}</select></label><label>Name Gesamteinsatzleitung<input name="commandName" value="${esc(command.name)}"></label></div><div class="command-row"><label>Dienstgrad Einsatzleitung der Einheit<select name="additionalCommandRank">${rankOptions(command.additionalRank)}</select></label><label>Name Einsatzleitung der Einheit<input name="additionalCommandName" value="${esc(command.additionalName)}"></label></div></div></details>${contactFields('damaged', 'Geschädigte Person', report.damaged_party)}${contactFields('damaging', 'Schädiger', report.damaging_party)}<h3>Aufgliederung</h3>${Object.entries(
+  const unitAlarm = report.alarmed_at && new Date(report.alarmed_at) > new Date(incident.started_at) ? report.alarmed_at : '';
+  const unitAlarmField = incident.divera_id
+    ? `<details class="form-section" ${unitAlarm ? 'open' : ''}><summary>Nachalarmierung der Einheit</summary><div class="grid"><label>Alarmierung der Einheit<input name="unitAlarmedAt" type="datetime-local" ${dateTimeAttributes(unitAlarm)}><small class="muted">Leer lassen, wenn die Alarmierungszeit aus DIVERA gilt.</small></label></div></details>`
+    : '';
+  return `<div class="report-fields"><div class="grid"><label>DIVERA-Einsatznummer<input value="${esc(incident.foreign_id || 'Nicht vorhanden')}" readonly></label><label>Laufende Nummer<input name="runningNumber" maxlength="50" value="${esc(report.running_number)}" placeholder="z. B. 69/2026" required></label><label>Alarmiert um${incident.divera_id ? ' (aus DIVERA)' : ''}<input name="alarmedAt" type="datetime-local" ${dateTimeAttributes(incident.started_at)} readonly></label>${unitAlarmField}${reportTimeFields(prefix, incident, report)}<output class="duration" aria-live="polite">Einsatzdauer: –</output><label>Einsatzart<select name="incidentType" required><option value="">Bitte wählen</option>${incidentTypes.map(type => `<option ${report.incident_type === type ? 'selected' : ''}>${esc(type)}</option>`).join('')}</select></label></div><details class="form-section" open><summary>Einsatzleitung</summary><div class="grid"><div class="command-row"><label>Dienstgrad Gesamteinsatzleitung<select name="commandRank">${rankOptions(command.rank)}</select></label><label>Name Gesamteinsatzleitung<input name="commandName" value="${esc(command.name)}"></label></div><div class="command-row"><label>Dienstgrad Einsatzleitung der Einheit<select name="additionalCommandRank">${rankOptions(command.additionalRank)}</select></label><label>Name Einsatzleitung der Einheit<input name="additionalCommandName" value="${esc(command.additionalName)}"></label></div></div></details>${contactFields('damaged', 'Geschädigte Person', report.damaged_party)}${contactFields('damaging', 'Schädiger', report.damaging_party)}<h3>Aufgliederung</h3>${Object.entries(
     reportClassifications
   )
     .map(
@@ -862,14 +866,16 @@ function reportDetailsFields(prefix, incident, report = {}) {
 function bindDuration(form) {
   const update = () => {
     try {
+      const alarm = form.elements.unitAlarmedAt?.value ? form.elements.unitAlarmedAt : form.elements.alarmedAt;
       form.querySelector('.duration').textContent =
-        `Einsatzdauer: ${durationText(reportDateTime(form.elements.alarmedAt, 'Alarmierungszeit'), reportDateTime(form.elements.endedAt, 'Einsatzende'))}`;
+        `Einsatzdauer: ${durationText(reportDateTime(alarm, 'Alarmierungszeit'), reportDateTime(form.elements.endedAt, 'Einsatzende'))}`;
     } catch (error) {
       form.querySelector('.duration').textContent = `Einsatzdauer: ${error.message}`;
     }
   };
   form.elements.endedAt.addEventListener('input', update);
   form.elements.endedAtDate?.addEventListener('input', update);
+  form.elements.unitAlarmedAt?.addEventListener('input', update);
   update();
 }
 function reportDetailsPayload(form) {
@@ -879,6 +885,9 @@ function reportDetailsPayload(form) {
     .forEach(input => classification[input.dataset.classification].push(input.value));
   return {
     runningNumber: form.elements.runningNumber.value,
+    ...(form.elements.unitAlarmedAt && {
+      unitAlarmedAt: reportDateTime(form.elements.unitAlarmedAt, 'Alarmierung der Einheit')
+    }),
     departedAt: reportDateTime(form.elements.departedAt, 'Ausrückezeit'),
     arrivedAt: reportDateTime(form.elements.arrivedAt, 'Eintreffzeit'),
     endedAt: reportDateTime(form.elements.endedAt, 'Einsatzende', true),

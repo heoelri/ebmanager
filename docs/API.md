@@ -62,7 +62,7 @@ eingeben. Änderungen an der API bitte hier und in `openapi.yaml` dokumentieren.
 
 ### Zeitpunkte und Reihenfolge
 
-Eingaben `startedAt`, `departedAt`, `arrivedAt`, `endedAt` verwenden
+Eingaben `startedAt`, `unitAlarmedAt`, `departedAt`, `arrivedAt`, `endedAt` verwenden
 `YYYY-MM-DDTHH:mm:ss.SSSZ` (UTC), etwa `2026-08-22T18:00:00.000Z`.
 Die bereits unterstützten ein- oder zweistelligen Sekundenbruchteile
 (`.1Z`, `.12Z`) bleiben gültig und werden auf Millisekunden normalisiert.
@@ -217,10 +217,20 @@ eine Einheitsführung benötigt genau eine, eine Führungskraft mindestens eine.
 ## Berichte und strukturierte Antworten
 
 Berichtseingabe: Pflichtfelder `runningNumber` (max. 50 Zeichen), `narrative`
-(max. 10.000), `incidentType` und `endedAt`. Alarmierung stammt ausschließlich
-aus dem Einsatz. `departedAt` und `arrivedAt` dürfen fehlen, `null` oder `""`
-sein; alle vorhandenen Zeitpunkte müssen chronologisch sein. PUT ersetzt die
-bearbeitbaren Berichtsinhalte, ist kein partielles PATCH.
+(max. 10.000), `incidentType` und `endedAt`. Nur bei DIVERA-Einsätzen erlaubt
+das optionale `unitAlarmedAt` eine UTC-Alarmierungszeit der Einheit, nicht
+vor `started_at`. Fehlt das Feld bei POST, gilt die gemeinsame Alarmierungszeit;
+bei PUT bleibt die gespeicherte Berichtszeit erhalten. `null` und `""` setzen
+die Berichtszeit auf die Einsatzzeit zurück. Bei manuellen Einsätzen werden
+nicht leere Werte mit 400 abgewiesen. Das bisher ignorierte `alarmedAt`
+bleibt ohne Wirkung. `alarmed_at` in der Antwort, Berichtsdauer und PDF
+verwenden die Alarmierung der Einheit. Gemeinsame Einsatzzeit, Statistik und
+Jahr der laufenden Nummer ändern sich nicht.
+
+`departedAt` und `arrivedAt` dürfen fehlen, `null` oder `""` sein; alle
+vorhandenen Berichtszeiten müssen chronologisch sein. Abgesehen vom
+Kompatibilitätsverhalten für `unitAlarmedAt` ersetzt PUT die bearbeitbaren
+Berichtsinhalte und ist kein partielles PATCH.
 
 Optionale Objekte `damagedParty`, `damagingParty` enthalten `name, phone`
 (je max. 200), `address` (max. 500). `incidentCommand` enthält

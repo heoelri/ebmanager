@@ -599,8 +599,10 @@ function visibleIncidentReports(int $incidentId, array $user): array
         $row['additionalVehicles'] = $additionalVehicles[(int)$row['id']] ?? [];
         $row['editable'] = canEditReport($row, $user);
         $row['is_restricted'] = (bool)$row['is_restricted'];
-        $row['duration_minutes'] = $row['ended_at'] && $row['alarmed_at']
-            ? (int)round((strtotime($row['ended_at']) - strtotime($row['alarmed_at'])) / 60)
+        $end = $row['ended_at'] ? date_create_immutable($row['ended_at']) : false;
+        $alarm = $row['alarmed_at'] ? date_create_immutable($row['alarmed_at']) : false;
+        $row['duration_minutes'] = $end && $alarm
+            ? (int)round((($end->getTimestamp() - $alarm->getTimestamp()) * 1000 + $end->format('v') - $alarm->format('v')) / 60000)
             : null;
         foreach (['id', 'incident_id', 'unit_id', 'author_id', 'report_year', 'revision'] as $key) if ($row[$key] !== null) $row[$key] = (int)$row[$key];
     }
@@ -819,11 +821,21 @@ function vehicleSnapshots(mixed $value): array
     }, $value);
 }
 
-function reportDetails(array $data, array $incident): array
+function reportDetails(array $data, array $incident, ?string $savedAlarm = null): array
 {
     if (!in_array($data['incidentType'] ?? null, INCIDENT_TYPES, true)) throw new ApiError(400, 'Einsatzart ist ungültig');
+    $incidentAlarm = requestDate($incident['started_at'], 'Alarmiert um');
+    $hasUnitAlarm = array_key_exists('unitAlarmedAt', $data);
+    $unitAlarmValue = $hasUnitAlarm ? $data['unitAlarmedAt'] : $savedAlarm;
+    $unitAlarm = $incidentAlarm;
+    if ($incident['divera_id'] !== null && !in_array($unitAlarmValue, [null, ''], true)) {
+        $unitAlarm = requestDate($unitAlarmValue, 'Alarmierung der Einheit');
+        if ($unitAlarm < $incidentAlarm) throw new ApiError(400, 'Die Alarmierung der Einheit darf nicht vor der Alarmierung in DIVERA liegen');
+    } elseif ($hasUnitAlarm && !in_array($unitAlarmValue, [null, ''], true)) {
+        throw new ApiError(400, 'Eine abweichende Alarmierungszeit ist nur bei DIVERA-Einsätzen möglich');
+    }
     $times = [
-        'alarmedAt' => requestDate($incident['started_at'], 'Alarmiert um'),
+        'alarmedAt' => $unitAlarm,
         'departedAt' => in_array($data['departedAt'] ?? null, [null, ''], true) ? null : requestDate($data['departedAt'], 'Ausgerückt um'),
         'arrivedAt' => in_array($data['arrivedAt'] ?? null, [null, ''], true) ? null : requestDate($data['arrivedAt'], 'Eingetroffen um'),
         'endedAt' => requestDate($data['endedAt'] ?? null, 'Einsatz beendet um')
@@ -851,7 +863,7 @@ function reportDetails(array $data, array $incident): array
     return [
         'alarmedAt' => utcString($times['alarmedAt']), 'departedAt' => utcString($times['departedAt']),
         'arrivedAt' => utcString($times['arrivedAt']), 'endedAt' => utcString($times['endedAt']),
-        'reportYear' => (int)$times['alarmedAt']->setTimezone(new DateTimeZone('Europe/Berlin'))->format('Y'),
+        'reportYear' => (int)$incidentAlarm->setTimezone(new DateTimeZone('Europe/Berlin'))->format('Y'),
         'runningNumber' => required($data['runningNumber'] ?? null, 'Laufende Nummer', 50),
         'damagedParty' => json_encode($structured['damagedParty'], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
         'damagingParty' => json_encode($structured['damagingParty'], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
@@ -2035,7 +2047,7 @@ try {
             if (!canEditReport($lockedReport, $user) && !isset($data['revision'])) throw new ApiError(403, 'Der Bericht kann nicht bearbeitet werden');
             assertRevision($data['revision'] ?? null, (int)$lockedReport['revision']);
             if (!canEditReport($lockedReport, $user)) throw new ApiError(403, 'Der Bericht kann nicht bearbeitet werden');
-            $details = reportDetails($data, $foundIncident);
+            $details = reportDetails($data, $foundIncident, $lockedReport['alarmed_at']);
             $vehicleSelection = additionalVehicleSelection(
                 (int)$lockedReport['id'], (int)$lockedReport['incident_id'], (int)$lockedReport['unit_id'],
                 (int)$user['organization_id'], $data['additionalVehicles'] ?? []

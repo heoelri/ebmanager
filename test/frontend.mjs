@@ -572,6 +572,16 @@ for (const name of ['departedAt', 'arrivedAt', 'endedAt']) {
   assert.doesNotMatch(newReportFields, new RegExp(`name="${name}"[^>]*value=`));
 }
 assert.doesNotMatch(reportFields, /name="reportDate"|type="time"|name="departedAtDate"/);
+// Szenario: Optionale Nachalarmierung
+// Gegeben: Ein DIVERA-Einsatz hat eine gemeinsame und der Bericht eine spätere Alarmierungszeit.
+// Wenn: Ein neuer Bericht oder die Bearbeitung des vorhandenen Berichts wird geöffnet.
+// Dann: Die Quellzeit bleibt unveränderlich; eine gespeicherte Nachalarmierung öffnet das eigene Feld mit unverändertem ISO-Wert.
+const importedIncident = {divera_id: '42', started_at: '2026-10-25T00:30:00.000Z'};
+assert.match(reportDetailsFields('new', importedIncident), /<details class="form-section" ><summary>Nachalarmierung der Einheit<\/summary>.*name="unitAlarmedAt"[^>]+value=""/);
+const delayedFields = reportDetailsFields('edit', importedIncident, {alarmed_at: originalIso});
+assert.match(delayedFields, /name="alarmedAt"[^>]+data-original-iso="2026-10-25T00:30:00.000Z"[^>]+readonly/);
+assert.match(delayedFields, /<details class="form-section" open><summary>Nachalarmierung der Einheit<\/summary>.*name="unitAlarmedAt"[^>]+data-original-iso="2026-10-25T01:30:42.000Z"/);
+assert.doesNotMatch(newReportFields, /name="unitAlarmedAt"/);
 
 // Szenario: Strukturierte Berichtsdetails
 // Gegeben: Kontakte, Einsatzleitungen und Aufgliederungen können als native oder falsch serialisierte Werte vorliegen.
@@ -626,6 +636,32 @@ assert.equal(durationOutput.textContent, 'Einsatzdauer: 1 Std. 0 Min.');
 durationForm.elements.endedAt = {...durationForm.elements.endedAt, value: '2026-10-25T02:30', dataset: {}};
 updateDuration();
 assert.match(durationOutput.textContent, /Einsatzdauer: Einsatzende ist wegen der Zeitumstellung mehrdeutig/);
+
+// Szenario: Dauer und Nutzlast bei Nachalarmierung
+// Gegeben: Ein Importbericht zeigt die gemeinsame Alarmierung und eine später gespeicherte Alarmierungszeit der Einheit.
+// Wenn: Die Nachalarmierung wird unverändert gespeichert und anschließend geleert.
+// Dann: Der ISO-Wert einschließlich Sekunden und Offset-Bedeutung bleibt erhalten; danach gelten null und die gemeinsame Alarmzeit.
+{
+  const payloadSource = declaration('reportDetailsPayload');
+  const payload = new Function('reportDateTime', 'reportClassifications', `${payloadSource}; return reportDetailsPayload;`)(reportDateTime, {});
+  const fields = {...durationForm.elements};
+  const noop = () => {};
+  let updateAlarm;
+  fields.unitAlarmedAt = {value: originalLocal, dataset: {originalLocal, originalIso}, addEventListener: (_, handler) => {updateAlarm = handler;}};
+  fields.endedAt = {value: '2026-10-25T03:30', dataset: {}, addEventListener: noop};
+  for (const name of ['runningNumber', 'departedAt', 'arrivedAt', 'incidentType', 'damagedName', 'damagedPhone', 'damagedAddress',
+    'damagingName', 'damagingPhone', 'damagingAddress', 'commandRank', 'commandName', 'additionalCommandRank', 'additionalCommandName']) {
+    fields[name] = {value: ''};
+  }
+  const form = {elements: fields, querySelector: () => durationOutput, querySelectorAll: () => []};
+  bindDuration(form);
+  assert.equal(durationOutput.textContent, 'Einsatzdauer: 0 Std. 59 Min.');
+  assert.equal(payload(form).unitAlarmedAt, originalIso);
+  fields.unitAlarmedAt.value = '';
+  updateAlarm();
+  assert.equal(durationOutput.textContent, 'Einsatzdauer: 2 Std. 0 Min.');
+  assert.equal(payload(form).unitAlarmedAt, null);
+}
 
 // Szenario: Getrennte Berichtszeitfelder und Nutzlast
 // Gegeben: Ein neuer Bericht hat vorbelegte Datumsfelder und noch keine Uhrzeiten.

@@ -6,6 +6,7 @@ Alle relevanten Änderungen werden ab diesem Stand in dieser Datei dokumentiert.
 
 ### Added
 
+- Einheitsberichte für DIVERA-Einsätze können eine spätere Alarmierung der Einheit erfassen. Berichtsdauer und PDF verwenden diese Zeit; die gemeinsame Einsatzzeit, Statistik und das Jahr der laufenden Nummer bleiben unverändert. Keine Migration erforderlich.
 - Eine [OpenAPI-3.1-Definition](docs/openapi.yaml) dokumentiert die Anwendungs-API für Swagger, einschließlich Cookie-Anmeldung, Rollen, Revisionskonflikten und PDF-Antworten.
 - Die Wehrführung kann Einheitsberichte revisionsgeschützt als „Eingeschränkt“ markieren. Andere Rollen sehen weiterhin Einsatz und Fahrzeuge, erhalten aber keine Berichtsdetails oder Berichtsexporte.
 - Von der Wehrführung erstellte Berichte sind für Führungskräfte und Einheitsführung der jeweiligen Einheit lesbar.

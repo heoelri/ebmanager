@@ -1,5 +1,17 @@
 # Security Review
 
+## Nachalarmierung bei DIVERA-Einsätzen
+
+Die zusätzliche Zeit wird nur im Einheitsbericht gespeichert. POST prüft
+weiterhin die Zuordnung zum Einsatz und die Berechtigung für die Einheit.
+PUT prüft unter der bestehenden Einsatz- und Berichtssperre die Revision und
+Bearbeitungsrechte. Die API validiert den UTC-Zeitpunkt und die Chronologie
+und weist abweichende Werte für manuelle Einsätze ab.
+
+Sichtbarkeit von Berichten und PDFs, Mandantengrenzen und die nur lesende
+DIVERA-Anbindung bleiben unverändert. Die Anwendung protokolliert die
+zusätzliche Berichtszeit nicht und benötigt keine Migration.
+
 ## Gemeinsame Docker-Abhängigkeitsupdates vom 23. November 2026
 
 Die Updates aus #130, #131 und #132 ändern ausschließlich die offiziellen

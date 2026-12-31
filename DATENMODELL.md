@@ -452,7 +452,7 @@ Eindeutig ist `(unit_id, divera_id)`. Ein Stammdatenabgleich ersetzt den aktuell
 | `narrative` | TEXT, NOT NULL | Freitext des Einheitsberichts |
 | `vehicles` | TEXT, NOT NULL | Abgeleitete, kommagetrennte Fahrzeugübersicht |
 | `personnel` | TEXT, NOT NULL | Abgeleitete, kommagetrennte Personalübersicht |
-| `alarmed_at` | VARCHAR(100), NULL | Alarmierungszeit aus `incidents.started_at` |
+| `alarmed_at` | VARCHAR(100), NULL | UTC-Alarmierungszeit der Einheit; standardmäßig `incidents.started_at` |
 | `departed_at` | VARCHAR(100), NULL | Ausrückezeit |
 | `arrived_at` | VARCHAR(100), NULL | Eintreffzeit |
 | `ended_at` | VARCHAR(100), NULL | Einsatzende |
@@ -470,10 +470,12 @@ genau einen Bericht. Zusätzlich ist `(unit_id, report_year, running_number)`
 eindeutig, damit eine Einheit dieselbe laufende Nummer innerhalb eines
 Kalenderjahres nur einmal vergeben kann. `alarmed_at` und `ended_at` sind
 erforderlich; `departed_at` und `arrived_at` dürfen bei abgebrochenen Einsätzen
-fehlen. Alle vorhandenen Einsatzzeiten müssen chronologisch sein. `alarmed_at`
-wird nicht vom Client übernommen. Die Dauer wird bei der Abfrage
+fehlen. Alle vorhandenen Berichtszeiten müssen chronologisch sein. Nur bei
+DIVERA-Einsätzen darf ein bearbeitbarer Bericht eine eigene Alarmierungszeit
+ab `incidents.started_at` speichern. Die gemeinsame Einsatzzeit und das daraus
+abgeleitete `report_year` bleiben unverändert. Die Dauer wird bei der Abfrage
 als `duration_minutes` aus `alarmed_at` und `ended_at` berechnet und nicht
-gespeichert.
+gespeichert. Bestehende Berichte werden nicht migriert.
 
 Von der Wehrführung angelegte Berichte sind für die zugeordneten
 Führungskräfte und die Einheitsführung lesbar. `is_restricted=1` übersteuert

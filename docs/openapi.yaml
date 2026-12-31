@@ -509,7 +509,7 @@ paths:
     post:
       tags: [Berichte]
       summary: Einheitsbericht anlegen
-      description: Für eine alarmierte und erlaubte Einheit ohne bereits vorhandenen Bericht.
+      description: Für eine alarmierte und erlaubte Einheit ohne bereits vorhandenen Bericht. Ohne `unitAlarmedAt` gilt die gemeinsame Alarmierungszeit.
       requestBody:
         required: true
         content:
@@ -531,7 +531,7 @@ paths:
     put:
       tags: [Berichte]
       summary: Einheitsbericht vollständig aktualisieren
-      description: Nur ursprünglicher Autor in `author_draft` oder zuständige Einheitsführung in `unit_review`.
+      description: Nur ursprünglicher Autor in `author_draft` oder zuständige Einheitsführung in `unit_review`. Ohne `unitAlarmedAt` bleibt die gespeicherte Berichtszeit erhalten.
       requestBody:
         required: true
         content:
@@ -1177,11 +1177,14 @@ components:
     ReportInput:
       type: object
       required: [runningNumber, narrative, incidentType, endedAt]
-      description: Alarmierungszeit stammt unveränderlich aus dem Einsatz. Alle gesetzten Zeitpunkte müssen chronologisch sein.
+      description: Alle gesetzten Berichtszeiten müssen chronologisch sein. Die gemeinsame Einsatzzeit bleibt unverändert.
       properties:
         runningNumber: {type: string, minLength: 1, maxLength: 50}
         narrative: {type: string, minLength: 1, maxLength: 10000}
         incidentType: {type: string, description: Einer der Werte aus `/options`.}
+        unitAlarmedAt:
+          $ref: '#/components/schemas/OptionalInputDateTime'
+          description: Nur bei DIVERA-Einsätzen darf ein nicht leerer Wert gesetzt werden. Er darf nicht vor der gemeinsamen Alarmierung liegen. `null` oder `""` verwenden die gemeinsame Alarmierung.
         endedAt: {$ref: '#/components/schemas/InputDateTime'}
         departedAt: {$ref: '#/components/schemas/OptionalInputDateTime'}
         arrivedAt: {$ref: '#/components/schemas/OptionalInputDateTime'}
@@ -1245,7 +1248,9 @@ components:
         narrative: {type: string}
         vehicles: {type: string}
         personnel: {type: string}
-        alarmed_at: {$ref: '#/components/schemas/NullableDateTime'}
+        alarmed_at:
+          $ref: '#/components/schemas/NullableDateTime'
+          description: Alarmierungszeit der Einheit; bestimmt Dauer und Berichtsangabe im PDF, aber nicht das Einsatzjahr.
         departed_at: {$ref: '#/components/schemas/NullableDateTime'}
         arrived_at: {$ref: '#/components/schemas/NullableDateTime'}
         ended_at: {$ref: '#/components/schemas/NullableDateTime'}
